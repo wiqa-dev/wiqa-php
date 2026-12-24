@@ -1,0 +1,39 @@
+{
+    "name": "wiqa/wiqa",
+    "description": "In-app SQL injection protection for Laravel: judges the exact query your app is about to run.",
+    "type": "library",
+    "license": "FSL-1.1-ALv2",
+    "homepage": "https://wiqa.shift-agency.net",
+    "authors": [
+        {
+            "name": "essamaboelmgd"
+        }
+    ],
+    "require": {
+        "php": ">=8.2"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^9.0 || ^10.0 || ^11.0",
+        "phpunit/phpunit": "^11.5 || ^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Wiqa\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Wiqa\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Wiqa\\Laravel\\WiqaServiceProvider"
+            ]
+        }
+    }
+}
