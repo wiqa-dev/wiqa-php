@@ -152,10 +152,10 @@ final class Wiqa
         return Answer::later(self::BLOCK_STATUS, 'banned_by_wiqa', $this->options->banMessage, $seconds, $visit->reference());
     }
 
-    /** The seconds this address is still banned for. Nobody is banned in monitor mode. */
+    /** The seconds this address is still banned for. */
     public function bannedFor(?string $ip): int
     {
-        if ($ip === null || $this->options->mode !== 'block' || $this->options->banAfter === 0) {
+        if ($ip === null || $this->options->banAfter === 0) {
             return 0;
         }
         return max($this->bans->remaining($ip), min($this->bans->seconds, $this->bansFile?->remaining($ip) ?? 0));
@@ -196,7 +196,7 @@ final class Wiqa
     /** An attack by this visitor. */
     public function report(Finding $finding, Visit $visit): void
     {
-        $this->tell($this->options->mode === 'block' ? 'blocked' : 'seen', $finding, $visit);
+        $this->tell($visit->blocks() ? 'blocked' : 'seen', $finding, $visit);
     }
 
     /** Anything else worth a line: a weakness, or what is only watched. */
@@ -218,7 +218,7 @@ final class Wiqa
         try {
             return $step();
         } catch (\Throwable $error) {
-            if ($error instanceof Blocked || $this->options->mode !== 'monitor') {
+            if ($error instanceof Blocked || (Visit::current()?->mode() ?? $this->options->mode) !== 'monitor') {
                 throw $error;
             }
             $this->fault($place, $error);
@@ -242,7 +242,7 @@ final class Wiqa
         $path = (string) preg_replace('/[^\x21-\x7E]/', '?', substr($visit->facts->path, 0, self::LONGEST_PATH));
         $location = (string) preg_replace('/[\x00-\x20\x7F]/', '?', substr($finding->location, 0, self::LONGEST_PATH));
         $detail = (string) preg_replace('/[\x00-\x20\x7F]/', '?', substr($finding->detail, 0, self::LONGEST_PATH));
-        $this->say("wiqa {$this->options->mode} {$finding->kind} $path $location op=$detail ip=" . ($visit->ip ?? '-')
+        $this->say("wiqa {$visit->mode()} {$finding->kind} $path $location op=$detail ip=" . ($visit->ip ?? '-')
             . " ref={$visit->reference()}" . Messages::explain($finding));
         $this->event($action, $finding, $visit);
         if ($this->options->onFinding !== null) {

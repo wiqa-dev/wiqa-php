@@ -24,7 +24,7 @@ final class Door
     {
         $wiqa = $visit->wiqa;
         self::checkProxy($visit);
-        $banned = $wiqa->bannedFor($visit->ip);
+        $banned = $visit->blocks() ? $wiqa->bannedFor($visit->ip) : 0;
         if ($banned > 0) {
             $visit->answer = $wiqa->banned($banned, $visit);
             return;
@@ -74,7 +74,7 @@ final class Door
 
     private static function lockedFor(Visit $visit): int
     {
-        if ($visit->wiqa->options->loginLimit === 0 || !$visit->blocks() || $visit->ip === null) {
+        if ($visit->wiqa->options->loginLimit === 0 || !$visit->blocks() || $visit->spares('brute-force') || $visit->ip === null) {
             return 0;
         }
         $account = Login::account($visit->facts);

@@ -175,7 +175,7 @@ final class OwnerGuard
             }
             return;
         }
-        if ($visit->blocks() && !$rule->monitor) {
+        if ($visit->blocks() && !$rule->monitor && !$visit->spares(self::KIND)) {
             throw $error;
         }
         $visit->wiqa->say("wiqa: the owner of $rule->table could not be read$says, so this statement ran unchecked");

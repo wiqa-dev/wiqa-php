@@ -25,6 +25,7 @@ final readonly class Options
     /** @var array<string, true> internal services users may name, as 'host:port' */
     public array $internalHosts;
     public HtmlFields $htmlFields;
+    public Paths $paths;
     public ?string $clientIpHeader;
     public string $stateDir;
 
@@ -33,6 +34,7 @@ final readonly class Options
      * @param list<string> $redirectHosts
      * @param list<string> $internalHosts
      * @param array<string, list<string>> $htmlFields
+     * @param array<string, string|list<string>> $paths
      */
     public function __construct(
         public string $mode = 'monitor',
@@ -54,6 +56,7 @@ final readonly class Options
         public string $massAssignment = 'log',
         array $internalHosts = [],
         array $htmlFields = [],
+        array $paths = [],
         ?string $stateDir = null,
     ) {
         self::oneOf('mode', $mode, self::MODES);
@@ -63,6 +66,7 @@ final readonly class Options
         $this->redirectHosts = array_values(array_filter(array_map(static fn (string $host): string => strtolower(trim($host)), $redirectHosts)));
         $this->internalHosts = HostGuard::declared($internalHosts);
         $this->htmlFields = new HtmlFields($htmlFields);
+        $this->paths = new Paths($paths);
         $this->clientIpHeader = $clientIpHeader === null || $clientIpHeader === '' ? null : strtolower($clientIpHeader);
         $this->stateDir = $stateDir ?? sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'wiqa-' . substr(hash('sha256', __DIR__), 0, 16);
     }

@@ -42,4 +42,8 @@ return [
 
     // Fields where people are meant to write HTML: ['/admin/posts' => ['content'], '/posts/*' => ['blocks.html']].
     'htmlFields' => [],
+
+    // One path where everything is only logged, or only the named checks. "*" is one part of the path:
+    // ['/webhooks/github' => 'monitor', '/admin/posts/*' => ['xss']].
+    'paths' => [],
 ];

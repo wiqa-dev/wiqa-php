@@ -34,12 +34,12 @@ final class CommandGuard
     {
         $finding = Shell::check($line, $visit->inputs()->strings(), $windows)
             ?? Shell::check($line, iterator_to_array($visit->inputs()->long(strlen($line)), false), $windows);
-        if ($finding === null) {
-            $stored = Shell::check($line, $visit->storedTexts(0, strlen($line)), $windows);
-            $finding = $stored === null ? null : new Finding('second-order-injection', $stored->location, $stored->kind);
+        if ($finding !== null && !$visit->handle($finding)) {
+            return;
         }
-        if ($finding !== null) {
-            $visit->handle($finding);
+        $stored = Shell::check($line, $visit->storedTexts(0, strlen($line)), $windows);
+        if ($stored !== null) {
+            $visit->handle(new Finding('second-order-injection', $stored->location, $stored->kind));
         }
     }
 

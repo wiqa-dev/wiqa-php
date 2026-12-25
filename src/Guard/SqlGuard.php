@@ -46,16 +46,16 @@ final class SqlGuard
                 return;
             }
             $finding = $judged === null ? Sql::check($sql, self::judged($visit), $dialect, true, self::long($visit, strlen($sql))) : null;
-            if ($finding === null) {
-                $stored = self::worth($visit->storedTexts($judged ?? 0, strlen($sql)));
-                $second = $stored === [] ? null : Sql::check($sql, $stored, $dialect, true);
-                $finding = $second === null ? null : new Finding('second-order-injection', $second->location, $second->kind);
-            }
-            if ($finding !== null) {
-                $visit->handle($finding);
+            if ($finding !== null && !$visit->handle($finding)) {
                 return;
             }
-            $visit->pass("$dialect $sql");
+            $stored = self::worth($visit->storedTexts($judged ?? 0, strlen($sql)));
+            $second = $stored === [] ? null : Sql::check($sql, $stored, $dialect, true);
+            if ($second !== null) {
+                $visit->handle(new Finding('second-order-injection', $second->location, $second->kind));
+            } elseif ($finding === null) {
+                $visit->pass("$dialect $sql");
+            }
         });
     }
 

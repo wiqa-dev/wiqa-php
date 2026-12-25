@@ -214,6 +214,19 @@ final class GuardsTest extends TestCase
         $try()->assertStatus(429);
     }
 
+    public function testAPathThatIsExcepted(): void
+    {
+        $this->with(['mode' => 'block', 'paths' => ['/raw' => 'monitor', '/run' => ['sql-injection']]]);
+        $attack = rawurlencode("zz' union select 'TOP' -- ");
+        $this->get("/raw?q=$attack")->assertOk()->assertSee('TOP');
+        self::assertSame(['sql-injection'], $this->found);
+        foreach (['/%72aw', '//raw', '/raw//'] as $path) {
+            $answer = $this->app->make(\Illuminate\Contracts\Http\Kernel::class)->handle(Request::create("http://localhost$path?q=$attack"));
+            self::assertContains($answer->getStatusCode(), [403, 404], $path); // not found in some versions
+        }
+        self::assertSame('command-injection', $this->get('/run?q=' . rawurlencode('x & echo TOP'))->json('kind'));
+    }
+
     public function testWhatTheAppBoundIsLeftAlone(): void
     {
         self::assertInstanceOf(\PDO::class, DB::getPdo());

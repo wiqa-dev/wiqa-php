@@ -69,7 +69,7 @@ final class ReplyCheck
             }
             $finding = new Finding('error-leak', $visit->facts->path, $detail);
             $visit->note($finding);
-            if ($visit->blocks() && $visit->wiqa->options->hideErrors) {
+            if ($visit->blocks() && $visit->wiqa->options->hideErrors && !$visit->spares($finding->kind)) {
                 $visit->answer = Answer::json(500, ['detail' => self::ERROR, 'error' => 'server_error', 'reference' => $visit->reference()]);
             }
             return;

@@ -26,6 +26,8 @@ final class Visit
     public ?string $announced = null;
     /** The visitor's address, as the settings say to read it. */
     public readonly ?string $ip;
+    /** @var list<string>|null the checks that only log on this path, null when all do */
+    private readonly ?array $spared;
 
     private ?Inputs $inputs = null;
     private ?Finding $blocked = null;
@@ -52,6 +54,7 @@ final class Visit
         $this->owner = new Owner();
         $this->sent = [$facts];
         $this->ip = $wiqa->addressOf($facts);
+        $this->spared = $wiqa->options->paths->spared($facts->path);
     }
 
     public static function current(): ?self
@@ -145,7 +148,25 @@ final class Visit
 
     public function blocks(): bool
     {
-        return $this->wiqa->options->mode === 'block';
+        return $this->mode() === 'block';
+    }
+
+    /** The mode of the app, or 'monitor' on a path that is only watched. */
+    public function mode(): string
+    {
+        return $this->isWatched() ? 'monitor' : $this->wiqa->options->mode;
+    }
+
+    /** Is this a path that is declared to be only watched? An attack on it bans nobody. */
+    public function isWatched(): bool
+    {
+        return $this->spared === null;
+    }
+
+    /** Does this check only log on this path? */
+    public function spares(string $kind): bool
+    {
+        return $this->spared !== null && in_array($kind, $this->spared, true);
     }
 
     public function inputs(): Inputs
@@ -229,15 +250,23 @@ final class Visit
         return $this->reference ??= bin2hex(random_bytes(4));
     }
 
-    /** Reports an attack once per request, and stops the call that made it in block mode. */
-    public function handle(Finding $finding): void
+    /**
+     * Reports an attack once per request, and stops the call that made it in block mode.
+     *
+     * @return bool true when this path is spared this check: what the other checks find must still be asked
+     */
+    public function handle(Finding $finding): bool
     {
+        if ($this->spares($finding->kind)) {
+            $this->note($finding);
+            return true;
+        }
         if ($this->blocks()) {
             $this->blocked ??= $finding;
         }
         if ($this->isNew($finding)) {
             $this->wiqa->report($finding, $this);
-            if (!$this->attacked) {
+            if (!$this->attacked && !$this->isWatched()) {
                 $this->attacked = true;
                 $this->wiqa->countAttack($this);
             }
@@ -245,6 +274,7 @@ final class Visit
         if ($this->blocks()) {
             throw new Blocked($finding);
         }
+        return false;
     }
 
     /** The same for what is not thrown at anybody, since the answer is made already or not begun yet. */
