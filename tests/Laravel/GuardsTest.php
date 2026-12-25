@@ -73,6 +73,7 @@ final class GuardsTest extends TestCase
         Route::any('/send', static fn (Request $r) => response()->file("$files/{$r->input('q')}"));
         Route::any('/blade', static fn (Request $r) => Blade::render("Hello {$r->input('q')} {{ \$name }}", ['name' => 'x']));
         Route::any('/go', static fn (Request $r) => redirect($r->input('q')));
+        Route::any('/return', static fn (Request $r) => redirect($r->header('Referer')));
         Route::any('/order/{id}', static fn (string $id) => DB::table('orders')->where('id', $id)->value('note'));
         Route::any('/save', static fn (Request $r) => DB::table('orders')->where('id', 1)->update($r->all()) . DB::table('orders')->where('id', 1)->value('role'));
         Route::any('/fail', static fn () => throw new \RuntimeException('TOP'));
@@ -139,6 +140,10 @@ final class GuardsTest extends TestCase
         $this->get($url)->assertRedirect('https://evil.example/x');
         $this->with(['mode' => 'block']);
         self::assertSame('open-redirect', $this->get($url)->json('kind'));
+        // the page the visitor came from is no trap by itself, and hides none
+        $there = ['Referer' => 'https://evil.example/x'];
+        self::assertSame('open-redirect', $this->get($url, $there)->json('kind'));
+        $this->get('/return', $there)->assertRedirect('https://evil.example/x');
     }
 
     public function testAnErrorPage(): void

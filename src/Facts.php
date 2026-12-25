@@ -49,6 +49,12 @@ final readonly class Facts
     ) {
     }
 
+    /** @param array<string, string> $headers */
+    public function withHeaders(array $headers): self
+    {
+        return new self(...[...get_object_vars($this), 'headers' => $headers]);
+    }
+
     /**
      * The names and values of a query or a form as they were sent. PHP keeps the last of a repeated name, writes a.b as a_b
      * and stops at max_input_vars; an app that reads the text by itself gets them all.

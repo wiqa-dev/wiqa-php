@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Wiqa\Reply;
 
 use Wiqa\Finding;
+use Wiqa\Inputs;
 use Wiqa\Visit;
 
 /**
@@ -28,7 +29,30 @@ final class Redirect
         if (strlen($host) < self::SHORTEST_HOST || self::isOwn($visit, $host)) {
             return null;
         }
-        return self::typed($visit, $host) ? new Finding(self::KIND, 'response', 'other-site') : null;
+        return self::typed($visit, $host) && !self::cameFrom($visit, $host) ? new Finding(self::KIND, 'response', 'other-site') : null;
+    }
+
+    /**
+     * Is it only the page the visitor came from? Back to a login provider or a search page is no trap: nobody else can choose
+     * that header for a visitor. What the address or the form names as well is still judged.
+     */
+    private static function cameFrom(Visit $visit, string $host): bool
+    {
+        $headers = $visit->facts->headers;
+        $name = (string) preg_replace('/:\d+$/', '', $host);
+        if (!str_contains(self::asBrowser($headers['referer'] ?? ''), $name)) {
+            return false;
+        }
+        unset($headers['referer']);
+        $inputs = Inputs::of($visit->facts->withHeaders($headers));
+        foreach ([$inputs->strings(), $inputs->long(PHP_INT_MAX)] as $some) {
+            foreach ($some as $text) {
+                if (str_contains(self::asBrowser($text), $name)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /** What browsers drop from an address, and "\" read as "/". */

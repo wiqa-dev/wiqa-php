@@ -54,14 +54,28 @@ final class WiqaServiceProvider extends ServiceProvider
         });
         // What runs after the answer is sent is judged too, so the visit ends after the app's own callbacks: this one is called
         // first and adds another at the end. Octane answers each request with a copy of the app, so the copy is asked for.
-        $this->app->terminating(static function (Application $app): void {
+        // Laravel never forgets a callback, so in a worker that keeps one app the one of the request before is taken out.
+        $last = null;
+        $this->app->terminating(static function (Application $app) use (&$last): void {
             $end = Visit::closing();
             if ($end !== null) {
-                $app->terminating($end);
+                self::forget($app, $last);
+                $app->terminating($last = $end);
             }
         });
         // a last step that failed may have left the visit open, in a worker or in tests
         Visit::end();
         $events->listen('Laravel\Octane\Events\RequestReceived', static fn () => Visit::end());
+    }
+
+    /** Takes one callback out of those the app calls when it ends. */
+    private static function forget(Application $app, ?\Closure $callback): void
+    {
+        if ($callback === null || !property_exists($app, 'terminatingCallbacks')) {
+            return;
+        }
+        (function () use ($callback): void {
+            $this->terminatingCallbacks = array_values(array_filter($this->terminatingCallbacks, static fn (mixed $one): bool => $one !== $callback));
+        })->call($app);
     }
 }

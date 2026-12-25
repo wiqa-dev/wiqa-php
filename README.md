@@ -71,8 +71,11 @@ The page is held back until it ends, so that a refusal can take its place even a
 PHP has no way to watch its own functions from a library. Laravel's and Symfony's calls are watched for you (see the table below). Everywhere else, put Wiqa at the call:
 
 ```php
-$pdo = new Wiqa\Pdo\Pdo($dsn, $user, $password);            // instead of new PDO(...); it is a PDO
-$pdo = Wiqa\Pdo\Pdo::open($dsn, $user, $password);          // the same, as \Pdo\Mysql, \Pdo\Pgsql or \Pdo\Sqlite on PHP 8.4
+use Wiqa\Pdo\Pdo;
+use Wiqa\Wiqa;
+
+$pdo = new Pdo($dsn, $user, $password);                      // instead of new \PDO(...); it is a \PDO
+$pdo = Pdo::open($dsn, $user, $password);                    // the same, as \Pdo\Mysql, \Pdo\Pgsql or \Pdo\Sqlite on PHP 8.4
 
 mysqli_query($db, Wiqa::sql($sql));                         // mysqli
 exec(Wiqa::command("convert $file out.png"));               // exec, shell_exec, proc_open, new Process(...)
@@ -80,7 +83,7 @@ readfile(Wiqa::file("$folder/$name"));                      // fopen, file_get_c
 $json = file_get_contents(Wiqa::url($url));                 // curl, SoapClient...
 ```
 
-With Doctrine DBAL outside Symfony: `$config->setMiddlewares([new Wiqa\Symfony\Doctrine\Middleware()])`. With Guzzle outside Laravel use `Wiqa::url($url)`.
+With Doctrine DBAL outside Symfony: `$config->setMiddlewares([new \Wiqa\Symfony\Doctrine\Middleware()])`. With Guzzle outside Laravel use `Wiqa::url($url)`.
 
 ### Modes
 
@@ -199,8 +202,9 @@ SQL is read by the rules of the server it goes to: MySQL and MariaDB, PostgreSQL
 
 - PHP's own functions when they are called directly, in Laravel and Symfony too: `exec`, `shell_exec`, `new Process(...)`, `file_get_contents`, `fopen`, `include`, `curl_exec`, `SoapClient`, `mysqli`, `new PDO(...)`, and Doctrine's `getNativeConnection()`. Use the calls under [Calls to guard yourself](#calls-to-guard-yourself).
 - `unserialize()` and the XML functions themselves: serialized objects and external entities are caught in the request, not where they are read.
-- A visitor who types a literal piece of the app's own raw SQL into a value that is pasted there (`name,price` or `order by name` in a search built by hand) can be refused. Bound parameters never are. And a visitor-chosen column or direction in `ORDER BY` (`name desc`) passes, so allow only the columns you mean.
+- A visitor who types a literal piece of the app's own raw SQL into a value that is pasted there (`name,price` or `order by name` in a search built by hand) can be refused. So can a bound value that repeats a part of that same statement with its signs (`price < 100` in a search whose SQL holds `price < 100`): Wiqa sees the text in the statement and does not know that it came from you. And a visitor-chosen column or direction in `ORDER BY` (`name desc`) passes, so allow only the columns you mean.
 - A value the app changes in a way of its own before it goes into raw SQL or a command (letters replaced, reversed, cut in the middle or at a sign such as a colon): it is no longer the text the user sent. Bind the parameters there.
+- JSON whose field names start with `$`, as some .NET and Java APIs send (`$type`, `$values`): they look like MongoDB operators and are refused in block mode. Name `nosql-operator` in `paths` for those addresses.
 - After `Wiqa::url($url)` the client asks for the name's address again, which a hostile DNS server can answer differently, and it follows redirects by itself. Laravel's and Symfony's own clients connect to the address that was judged and have each redirect judged.
 - A host that is a bare word (`localhost`, `redis`) and not in a URL is not looked for in what the user sent.
 - Text read back from the database is not remembered from `query()` on persistent PDO connections, or with `PDO::FETCH_LAZY`. On a connection with a statement class of the app's own (`PDO::ATTR_STATEMENT_CLASS`), the values of a prepared statement are not judged: no `ownedBy`, no mass assignment there. The SQL text still is.
@@ -236,7 +240,7 @@ SQL is read by the rules of the server it goes to: MySQL and MariaDB, PostgreSQL
 
 ## Tests
 
-`vendor/bin/phpunit` runs 390 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for this version:
+`vendor/bin/phpunit` runs 391 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for this version:
 
 - all of them on PHP 8.2 with Laravel 12, on PHP 8.3, 8.4 and 8.5 with Laravel 13, and, those for PSR-15 and Symfony aside, on PHP 8.2 with Laravel 11. Composer no longer installs Laravel 11 by itself, because of its open security advisories;
 - one shop on Laravel 13 with 24 attacks and 164 ordinary visits, on SQLite, MySQL and PostgreSQL: each attack works without Wiqa, none works in block mode, and every ordinary answer is the same with and without it;

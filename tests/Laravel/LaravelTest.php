@@ -230,6 +230,17 @@ final class LaravelTest extends TestCase
         self::assertSame('gone', DB::table('people')->value('secret'));
     }
 
+    public function testAWorkerThatKeepsOneAppKeepsNothingOfItsRequests(): void
+    {
+        $callbacks = fn (): int => count((fn (): array => $this->terminatingCallbacks)->call($this->app));
+        $this->get('/echo');
+        $before = $callbacks();
+        for ($i = 0; $i < 5; $i++) {
+            $this->get('/echo');
+        }
+        self::assertSame($before, $callbacks());
+    }
+
     public function testTheAppsOwnQueriesAfterARequestAreItsOwn(): void
     {
         $this->block();
