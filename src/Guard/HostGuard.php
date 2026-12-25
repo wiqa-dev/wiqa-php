@@ -26,7 +26,7 @@ final class HostGuard
      * @param bool $followed a site the user named sent the app here
      * @param string|null $fixed the address the app itself chose for this name: the client connects there without asking
      * @return array{string, int, list<string>}|null the host, the port and its addresses when the user named it: connect to these,
-     *     since the name may lead elsewhere when it is asked for again
+     *     if there are any, since the name may lead elsewhere when it is asked for again
      */
     public static function checkUrl(string $url, bool $followed = false, ?string $fixed = null): ?array
     {
@@ -58,7 +58,12 @@ final class HostGuard
                 }
             }
         });
-        return $addresses === null ? null : [$host, $port, $addresses];
+        if ($addresses === null) {
+            return null;
+        }
+        // where nothing is stopped, the client finds its own way as it would without Wiqa
+        $stops = Visit::current()->blocks() && !Visit::current()->spares('ssrf');
+        return [$host, $port, $stops ? $addresses : []];
     }
 
     /**
