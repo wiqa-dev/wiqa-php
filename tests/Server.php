@@ -23,7 +23,7 @@ final class Server
         mkdir($dir);
         $quiet = ['file', "$dir/server.log", 'a'];
         $process = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=1', '-d', 'html_errors=0', '-S', "127.0.0.1:$port", __DIR__ . '/Fixtures/site.php'],
+            [PHP_BINARY, '-d', 'display_errors=1', '-d', 'html_errors=0', '-d', 'output_buffering=0', '-S', "127.0.0.1:$port", __DIR__ . '/Fixtures/site.php'],
             [['pipe', 'r'], $quiet, $quiet],
             $pipes,
             $dir,
