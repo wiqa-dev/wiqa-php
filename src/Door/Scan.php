@@ -1,0 +1,154 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Wiqa\Door;
+
+use Wiqa\Engine\Detect;
+use Wiqa\Engine\Upload;
+use Wiqa\Facts;
+use Wiqa\Finding;
+
+/**
+ * What is judged before the app sees the request: orders of MongoDB ("$ne") where a value belongs, patterns that stall a search,
+ * markup that runs script, PHP objects and XML that make the server act when they are read, and uploaded files.
+ * SQL, commands, files and addresses are judged later, at the call, where there is no guessing.
+ */
+final class Scan
+{
+    private const MOST_DEPTH = 256;
+    private const MOST_VALUES = 500_000;
+    private const MOST_FILES_REPORTED = 20;
+    /** These start with "$" but do nothing in a filter: JSON Schema, and typed values as MongoDB writes them. */
+    private const SCHEMA = ['$schema', '$ref', '$id', '$anchor', '$defs', '$comment', '$vocabulary', '$dynamicRef', '$dynamicAnchor',
+        '$oid', '$date', '$numberLong', '$numberInt', '$numberDouble', '$numberDecimal', '$binary', '$uuid', '$timestamp', '$minKey', '$maxKey', '$symbol'];
+    /** OData (?$top=10): a name in the address whose value is a text. */
+    private const ODATA = ['$filter', '$select', '$top', '$skip', '$orderby', '$count', '$expand', '$format', '$search'];
+    private const BRACKET = '/\[\s*(\$[A-Za-z]+)\s*\]/';
+    /** serialize() of an object, alone or inside an array. unserialize() runs its __wakeup() and __destruct(). */
+    private const OBJECT = '/^\s*(?:[OC]:\+?\d+:"|a:\+?\d+:\{(?s:.*)[;{][OC]:\+?\d+:")/';
+    /** The same in base64: what it starts with. */
+    private const ENCODED_OBJECT = '/^(?:Tz|Qz|YT)[A-Za-z0-9+\/_-]{8}/';
+    /** Also a declaration put together out of character references: <!ENTITY % a "<!ENT&#x49;TY ..."> */
+    private const EXTERNAL = '/<!ENTITY\s+(?:(?:%\s+)?[^\s>]+\s+(?:SYSTEM|PUBLIC)\s|%\s+[^\s>]+\s+(?:"[^"]*+&#|\'[^\']*+&#))/';
+    /** Encodings that can write "<!ENTITY" in other letters. No real document uses them. */
+    private const DISGUISED = '/<\?xml[^>]{0,200}?encoding\s*=\s*["\'][^"\'>]{0,40}?(?:utf-?7|java|c99)/i';
+
+    /** @var list<Finding> */
+    private array $found = [];
+    private int $values = 0;
+    private string $overflow = '';
+
+    /** @return list<Finding> */
+    public static function of(Facts $facts): array
+    {
+        $scan = new self();
+        $scan->walk($facts->query, 'query', 0, self::ODATA);
+        $scan->files($facts->files);
+        $scan->walk($facts->parsed(), 'body', 0, []);
+        foreach ($facts->cookies as $name => $value) {
+            $scan->object($value, "cookie.$name");
+        }
+        $scan->object($facts->text, 'body');
+        $scan->xml($facts->text, 'body');
+        if ($scan->overflow !== '') {
+            $scan->found[] = new Finding('oversized-input', 'body', $scan->overflow);
+        }
+        return $scan->found;
+    }
+
+    /** @param list<string> $harmless names that start with "$" and mean something else at this place */
+    private function walk(mixed $node, string $where, int $depth, array $harmless): void
+    {
+        $this->values++;
+        if ($depth > self::MOST_DEPTH || $this->values > self::MOST_VALUES) {
+            $this->overflow = $depth > self::MOST_DEPTH ? 'too-deep' : 'too-many-values';
+            return;
+        }
+        if (is_string($node)) {
+            $this->text($node, $where);
+            return;
+        }
+        if (!is_array($node)) {
+            return;
+        }
+        $list = array_is_list($node);
+        foreach ($node as $name => $value) {
+            if (is_string($name) && str_contains($name, '$')) {
+                $this->name($name, $where, $harmless);
+            }
+            $this->walk($value, $list ? "{$where}[$name]" : "$where.$name", $depth + 1, []);
+            if ($this->overflow !== '') {
+                return;
+            }
+        }
+    }
+
+    /** @param list<string> $harmless */
+    private function name(string $name, string $where, array $harmless): void
+    {
+        if (preg_match(self::BRACKET, $name, $order) === 1) {
+            $this->found[] = new Finding('nosql-operator', $where . '.' . strstr($name, '[', true), $order[1]);
+        } elseif ($name[0] === '$' && !in_array($name, self::SCHEMA, true) && !in_array($name, $harmless, true)) {
+            $this->found[] = new Finding('nosql-operator', $where, $name);
+        }
+    }
+
+    private function text(string $text, string $where): void
+    {
+        if (strpbrk($text, Detect::SIGNS) !== false) {
+            // a sentence that mentions a pattern is no pattern
+            if (strpbrk($text, " \t\r\n") === false && Detect::regexRisk($text)) {
+                $this->found[] = new Finding('regex-dos', $where, 'nested-quantifier');
+            }
+            if (Detect::xssRisk($text)) {
+                $this->found[] = new Finding('xss', $where, 'script-markup');
+            }
+            $this->xml($text, $where);
+        }
+        $this->object($text, $where);
+    }
+
+    private function object(string $text, string $where): void
+    {
+        $text = str_contains($text, '%') ? rawurldecode($text) : $text;
+        if (strlen($text) < 8 || !str_contains("OCaTQY \t\r\n", $text[0])) {
+            return;
+        }
+        if (preg_match(self::ENCODED_OBJECT, $text) === 1) {
+            $text = (string) base64_decode(strtr($text, '-_', '+/'));
+        }
+        // a pattern that gives up on a huge text must not read as "nothing found"
+        if (preg_match(self::OBJECT, $text) !== 0) {
+            $this->found[] = new Finding('unsafe-deserialization', $where, 'php-object');
+        }
+    }
+
+    private function xml(string $text, string $where): void
+    {
+        if (!str_contains($text, '<')) {
+            return;
+        }
+        $plain = str_contains($text, "\0") ? str_replace("\0", '', $text) : $text; // UTF-16
+        if ((str_contains($plain, '<!ENTITY') && preg_match(self::EXTERNAL, $plain) !== 0) || preg_match(self::DISGUISED, substr($plain, 0, 256)) === 1) {
+            $this->found[] = new Finding('xml-external-entity', $where, 'external-entity');
+        }
+    }
+
+    /** @param list<\Wiqa\SentFile> $files */
+    private function files(array $files): void
+    {
+        $reported = 0;
+        foreach ($files as $file) {
+            $this->text($file->name, "body.$file->field.filename");
+            $stream = $file->stream();
+            $detail = Upload::check($file->name, $file->type, $stream ?? '');
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+            if ($detail !== null && $reported++ < self::MOST_FILES_REPORTED) {
+                $this->found[] = new Finding('malicious-upload', "body.$file->field", $detail);
+            }
+        }
+    }
+}

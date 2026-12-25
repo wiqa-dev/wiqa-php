@@ -4,13 +4,28 @@ declare(strict_types=1);
 
 namespace Wiqa;
 
-/** What every framework shares: the settings, the log line and the refusal. One per app. */
+use Wiqa\Door\Door;
+use Wiqa\Engine\Hosts;
+use Wiqa\Guard\CommandGuard;
+use Wiqa\Guard\HostGuard;
+use Wiqa\Guard\OwnerGuard;
+use Wiqa\Guard\PathGuard;
+use Wiqa\Reply\Reply;
+use Wiqa\Reply\ReplyCheck;
+use Wiqa\State\BansFile;
+use Wiqa\State\Counts;
+use Wiqa\State\Store;
+
+/** What every framework shares: the settings, the log line, the bans and the refusals. One per app. */
 final class Wiqa
 {
     private const BLOCK_STATUS = 403;
     private const LONGEST_PATH = 300;
 
     public readonly Options $options;
+    public readonly Store $store;
+    public readonly Counts $bans;
+    private readonly ?BansFile $bansFile;
     private readonly \Closure $warn;
     /** @var array<string, true> */
     private array $faults = [];
@@ -23,11 +38,71 @@ final class Wiqa
     {
         $this->warn = $warn === null ? static fn (string $line): bool => error_log($line) : \Closure::fromCallable($warn);
         $this->options = Options::from($options, $this->warn);
+        $this->store = new Store($this->options->stateDir, $this->say(...));
+        $this->bans = new Counts($this->store, 'ban', $this->options->banAfter, $this->options->banMinutes);
+        // nothing is written in monitor mode that a later switch to block would enforce
+        $this->bansFile = $this->options->bansFile !== null && $this->options->mode === 'block' && $this->options->banAfter > 0
+            ? new BansFile($this->options->bansFile, $this->say(...)) : null;
     }
 
     /**
-     * Starts watching a request. Call leave() on the visit when the app has answered. A request the app makes to itself joins
-     * the one it runs in: what both sent is the user's.
+     * Who makes this request. Call it where the app knows its user. Outside a request it does nothing.
+     *
+     * @param list<int|string|\Stringable> $also other owners whose records this user may open: a team, a company
+     * @param bool $admin may open everything
+     */
+    public static function setUser(int|string|\Stringable|null $id, array $also = [], bool $admin = false): void
+    {
+        $visit = Visit::current();
+        if ($id !== null && $visit !== null) {
+            $visit->owner->set($id, $also, $admin);
+            OwnerGuard::noteUser($visit);
+        }
+    }
+
+    /**
+     * Records of this table belong to the user in this column. A statement that names one of them by the id the visitor sent runs
+     * only when it is theirs.
+     *
+     * @param string $table its name, or the class of an Eloquent model
+     * @param (callable(array<string, mixed>): bool)|null $sharedIf true for a record everybody may open
+     * @param bool $monitor only log what this rule finds, in block mode too
+     */
+    public static function ownedBy(string $table, string $column = 'user_id', ?callable $sharedIf = null, bool $monitor = false): void
+    {
+        OwnerGuard::declare($table, $column, $sharedIf === null ? null : \Closure::fromCallable($sharedIf), $monitor);
+    }
+
+    /** Judges a path right before the app opens it, and gives it back: file_get_contents(Wiqa::file($path)). */
+    public static function file(string $path): string
+    {
+        PathGuard::check($path);
+        return $path;
+    }
+
+    /**
+     * Judges a command right before the app runs it, and gives it back: exec(Wiqa::command($line)), proc_open(Wiqa::command($argv)...).
+     *
+     * @template T of string|list<string>
+     * @param T $command
+     * @return T
+     */
+    public static function command(string|array $command): string|array
+    {
+        CommandGuard::check($command);
+        return $command;
+    }
+
+    /** Judges where an address leads right before the app opens it, and gives it back: file_get_contents(Wiqa::url($url)). */
+    public static function url(string $url): string
+    {
+        HostGuard::checkUrl($url);
+        return $url;
+    }
+
+    /**
+     * Starts watching a request. When the visit holds an answer, send that instead of asking the app. Call leave() on it when the
+     * app has answered. A request the app makes to itself joins the one it runs in: what both sent is the user's.
      *
      * @param callable(): Facts $facts
      * @return Visit|null null when Wiqa itself failed in monitor mode: the request goes on, unwatched
@@ -42,7 +117,24 @@ final class Wiqa
             });
         }
         Visit::end();
-        return $this->harmless('request', fn (): Visit => Visit::start(new Visit($this, $facts()))->enter());
+        $visit = $this->harmless('request', fn (): Visit => Visit::start(new Visit($this, $facts()))->enter());
+        if ($visit !== null) {
+            $this->harmless('door', static fn () => Door::open($visit));
+        }
+        return $visit;
+    }
+
+    /** What to send in place of the app's answer, or null. */
+    public function finish(Visit $visit, Reply $reply): ?Answer
+    {
+        if ($visit->isOutermost()) {
+            $this->harmless('reply', static fn () => ReplyCheck::run($visit, $reply));
+        }
+        if ($visit->answer !== null) {
+            return $visit->answer;
+        }
+        // the app may have caught the refusal and answered 200 or 500
+        return $visit->blocked() === null ? null : $this->refusal($visit->blocked(), $visit);
     }
 
     public function refusal(Finding $finding, Visit $visit): Answer
@@ -55,15 +147,62 @@ final class Wiqa
         ]);
     }
 
+    public function banned(int $seconds, Visit $visit): Answer
+    {
+        return Answer::later(self::BLOCK_STATUS, 'banned_by_wiqa', $this->options->banMessage, $seconds, $visit->reference());
+    }
+
+    /** The seconds this address is still banned for. Nobody is banned in monitor mode. */
+    public function bannedFor(?string $ip): int
+    {
+        if ($ip === null || $this->options->mode !== 'block' || $this->options->banAfter === 0) {
+            return 0;
+        }
+        return max($this->bans->remaining($ip), min($this->bans->seconds, $this->bansFile?->remaining($ip) ?? 0));
+    }
+
+    public function countAttack(Visit $visit): void
+    {
+        if (!self::isBannable($visit->ip) || !$this->bans->strike($visit->ip)) {
+            return;
+        }
+        $minutes = (string) round($this->bans->seconds / 60);
+        $action = $this->options->mode === 'block' ? 'banned' : 'would-ban';
+        $this->bansFile?->add($visit->ip, $this->bans->seconds);
+        $this->say("wiqa {$this->options->mode} $action ip={$visit->ip} minutes=$minutes ref={$visit->reference()} (after {$this->options->banAfter} attacks)");
+        $this->event($action, new Finding('ban', '', $minutes), $visit);
+    }
+
+    /** The app's own machine is never banned: behind a proxy that is not set up, it stands for every visitor. */
+    public static function isBannable(?string $ip): bool
+    {
+        return $ip !== null && filter_var($ip, FILTER_VALIDATE_IP) !== false && Hosts::inside($ip) !== 'loopback';
+    }
+
+    /** The visitor's address: what the framework says, or the header a proxy writes it in. */
+    public function addressOf(Facts $facts): ?string
+    {
+        if ($this->options->clientIpHeader !== null) {
+            // each proxy adds what it saw at the end, so the one to trust is counted from there
+            $entries = array_values(array_filter(array_map(trim(...), explode(',', $facts->headers[$this->options->clientIpHeader] ?? ''))));
+            $chosen = $entries[count($entries) - min(max(1, $this->options->trustedProxies), count($entries))] ?? '';
+            if (filter_var($chosen, FILTER_VALIDATE_IP) !== false) {
+                return $chosen;
+            }
+        }
+        return $facts->peer;
+    }
+
+    /** An attack by this visitor. */
     public function report(Finding $finding, Visit $visit): void
     {
-        // a path may hold anything: a line break in it would forge a line of the log
-        $path = (string) preg_replace('/[^\x21-\x7E]/', '?', substr($visit->facts->path, 0, self::LONGEST_PATH));
-        $this->say("wiqa {$this->options->mode} {$finding->kind} $path {$finding->location} op={$finding->detail} ip="
-            . ($visit->facts->peer ?? '-') . " ref={$visit->reference()}" . Messages::explain($finding));
-        if ($this->options->onFinding !== null) {
-            ($this->options->onFinding)($finding, $visit->facts->path);
-        }
+        $this->tell($this->options->mode === 'block' ? 'blocked' : 'seen', $finding, $visit);
+    }
+
+    /** Anything else worth a line: a weakness, or what is only watched. */
+    public function warnOf(Finding $finding, Visit $visit): void
+    {
+        $this->tell('warning', $finding, $visit);
     }
 
     /**
@@ -88,12 +227,41 @@ final class Wiqa
     }
 
     /** A log that is full or gone is no reason to break the app, nor to forget why a request was refused. */
-    private function say(string $line): void
+    public function say(string $line): void
     {
         try {
             ($this->warn)($line);
         } catch (\Throwable) {
             error_log($line);
+        }
+    }
+
+    private function tell(string $action, Finding $finding, Visit $visit): void
+    {
+        // a path may hold anything: a line break in it would forge a line of the log
+        $path = (string) preg_replace('/[^\x21-\x7E]/', '?', substr($visit->facts->path, 0, self::LONGEST_PATH));
+        $location = (string) preg_replace('/[\x00-\x20\x7F]/', '?', substr($finding->location, 0, self::LONGEST_PATH));
+        $detail = (string) preg_replace('/[\x00-\x20\x7F]/', '?', substr($finding->detail, 0, self::LONGEST_PATH));
+        $this->say("wiqa {$this->options->mode} {$finding->kind} $path $location op=$detail ip=" . ($visit->ip ?? '-')
+            . " ref={$visit->reference()}" . Messages::explain($finding));
+        $this->event($action, $finding, $visit);
+        if ($this->options->onFinding !== null) {
+            ($this->options->onFinding)($finding, $visit->facts->path);
+        }
+    }
+
+    /** One line of JSON per event, for the monthly report: php vendor/bin/wiqa report FILE */
+    private function event(string $action, Finding $finding, Visit $visit): void
+    {
+        if ($this->options->eventsFile === null) {
+            return;
+        }
+        $line = json_encode([
+            'time' => gmdate('Y-m-d\TH:i:s') . '+00:00', 'action' => $action, 'kind' => $finding->kind, 'detail' => $finding->detail,
+            'path' => substr($visit->facts->path, 0, self::LONGEST_PATH), 'ip' => $visit->ip ?? '-', 'ref' => $visit->reference(),
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if (@file_put_contents($this->options->eventsFile, "$line\n", FILE_APPEND | LOCK_EX) === false) {
+            $this->say("wiqa: cannot write eventsFile {$this->options->eventsFile}");
         }
     }
 

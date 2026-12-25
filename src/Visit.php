@@ -14,8 +14,24 @@ final class Visit
 
     private static ?self $current = null;
 
+    public readonly ReadBack $stored;
+    public readonly Owner $owner;
+    /** What Wiqa answers before the app is asked: a refusal, a ban. */
+    public ?Answer $answer = null;
+    /** @var bool|null what the framework said of a login in this request, whatever the status is */
+    public ?bool $signedIn = null;
+    /** Did the app connect to a host the user named? */
+    public bool $calledOut = false;
+    /** @var string|null the statement whose values were judged just now, before the database's own class sees it */
+    public ?string $announced = null;
+    /** The visitor's address, as the settings say to read it. */
+    public readonly ?string $ip;
+
     private ?Inputs $inputs = null;
     private ?Finding $blocked = null;
+    private bool $attacked = false;
+    /** @var list<Facts> of this request and those inside it */
+    private array $sent;
     /** @var list<mixed> what came to light since the texts were read */
     private array $more = [];
     private int $depth = 0;
@@ -24,14 +40,18 @@ final class Visit
     private array $reported = [];
     /** @var array<string, mixed> */
     private array $derived = [];
-    /** @var array<string, true> */
+    /** @var array<string, int> */
     private array $passed = [];
     private readonly int $seed;
     private ?string $reference = null;
 
-    public function __construct(private readonly Wiqa $wiqa, public readonly Facts $facts)
+    public function __construct(public readonly Wiqa $wiqa, public readonly Facts $facts)
     {
         $this->seed = random_int(0, PHP_INT_MAX);
+        $this->stored = new ReadBack();
+        $this->owner = new Owner();
+        $this->sent = [$facts];
+        $this->ip = $wiqa->addressOf($facts);
     }
 
     public static function current(): ?self
@@ -100,12 +120,27 @@ final class Visit
         $this->depth--;
     }
 
+    /** Is this the request itself, not one that the app made to itself inside it? */
+    public function isOutermost(): bool
+    {
+        return $this->depth <= 1;
+    }
+
     /** More that the user sent: route parameters, or the Facts of a request inside this one. */
     public function add(mixed $sent): void
     {
         $this->more[] = $sent;
+        if ($sent instanceof Facts) {
+            $this->sent[] = $sent;
+        }
         $this->derived = [];
         $this->passed = [];
+    }
+
+    /** @return list<Facts> */
+    public function sent(): array
+    {
+        return $this->sent;
     }
 
     public function blocks(): bool
@@ -131,25 +166,54 @@ final class Visit
      * The user's texts as one check needs them, worked out once per request.
      *
      * @template T
-     * @param callable(list<string>): T $build
+     * @param callable(list<string>, Inputs): T $build
      * @return T
      */
     public function derived(string $name, callable $build): mixed
     {
         $inputs = $this->inputs();
-        return $this->derived[$name] ??= $build($inputs->strings());
+        return $this->derived[$name] ??= $build($inputs->strings(), $inputs);
     }
 
-    /** Was this very text judged in this request and let through? Apps run the same statement in a loop. */
-    public function passed(string $text): bool
+    /**
+     * What was read back from the database, without what the user sent in this request too: that is judged as theirs.
+     *
+     * @return list<string>
+     */
+    public function storedTexts(int $from, int $longest): array
     {
-        return isset($this->passed[$this->mark($text)]);
+        if ($this->stored->count() <= $from) {
+            return [];
+        }
+        $own = $this->derived('own', static fn (array $texts): array => array_fill_keys($texts, true));
+        return array_values(array_filter($this->stored->texts($from, $longest), static fn (string $text): bool => !isset($own[trim($text)])));
+    }
+
+    /** Runs what Wiqa itself asks the app's database: nobody judges that, and its answer is nothing the app read. */
+    public static function quietly(callable $step): mixed
+    {
+        [$visit, self::$current] = [self::$current, null];
+        try {
+            return $step();
+        } finally {
+            self::$current = $visit;
+        }
+    }
+
+    /**
+     * Was this very text judged in this request and let through? Apps run the same statement in a loop. The answer is how much of
+     * what was read back from the database it was judged by, or null.
+     */
+    public function passed(string $text): ?int
+    {
+        return $this->passed[$this->mark($text)] ?? null;
     }
 
     public function pass(string $text): void
     {
-        if (count($this->passed) < self::MOST_PASSED) {
-            $this->passed[$this->mark($text)] = true;
+        $mark = $this->mark($text);
+        if (count($this->passed) < self::MOST_PASSED || isset($this->passed[$mark])) {
+            $this->passed[$mark] = $this->stored->count();
         }
     }
 
@@ -165,18 +229,47 @@ final class Visit
         return $this->reference ??= bin2hex(random_bytes(4));
     }
 
-    /** Reports a finding once per request, and stops the call that made it in block mode. */
+    /** Reports an attack once per request, and stops the call that made it in block mode. */
     public function handle(Finding $finding): void
     {
         if ($this->blocks()) {
             $this->blocked ??= $finding;
         }
-        if (!isset($this->reported[$finding->key()])) {
-            $this->reported[$finding->key()] = true;
+        if ($this->isNew($finding)) {
             $this->wiqa->report($finding, $this);
+            if (!$this->attacked) {
+                $this->attacked = true;
+                $this->wiqa->countAttack($this);
+            }
         }
         if ($this->blocks()) {
             throw new Blocked($finding);
+        }
+    }
+
+    /** The same for what is not thrown at anybody, since the answer is made already or not begun yet. */
+    public function collect(Finding $finding): void
+    {
+        try {
+            $this->handle($finding);
+        } catch (Blocked) {
+            // blocked() tells
+        }
+    }
+
+    /** Logs what is no attack by this visitor, or only to be watched. Never stops anything. */
+    public function note(Finding $finding): void
+    {
+        if ($this->isNew($finding)) {
+            $this->wiqa->warnOf($finding, $this);
+        }
+    }
+
+    /** Logs a weakness of the app's own, which every request would show: once a day. */
+    public function notice(Finding $finding): void
+    {
+        if ($this->isNew($finding) && $this->wiqa->store->first('notice ' . $finding->key(), 86_400)) {
+            $this->wiqa->warnOf($finding, $this);
         }
     }
 
@@ -192,6 +285,14 @@ final class Visit
         if ($visit !== null) {
             $visit->wiqa->harmless($place, static fn () => $check($visit));
         }
+    }
+
+    private function isNew(Finding $finding): bool
+    {
+        if (isset($this->reported[$finding->key()])) {
+            return false;
+        }
+        return $this->reported[$finding->key()] = true;
     }
 
     /** Short, and different in every request, so that nobody can prepare two texts with the same mark. */

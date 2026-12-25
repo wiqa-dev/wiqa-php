@@ -81,7 +81,7 @@ final class Sql
         if (strlen($user) === 1 && str_contains(self::HARMLESS_ALONE, $user)) {
             return false;
         }
-        return strpbrk($user, self::SIGNS) !== false || self::hasKeyword($user);
+        return strpbrk($user, self::SIGNS) !== false || str_contains($user, '$$') || self::hasKeyword($user);
     }
 
     /** An SQL keyword as a whole word. */

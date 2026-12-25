@@ -7,38 +7,14 @@ declare(strict_types=1);
 // php tools/compare.php <library> characters [part] [parts]                                     every character of Unicode
 // php tools/compare.php <library> many [cases] [seed]                                           thousands of values at once
 require __DIR__ . '/../vendor/autoload.php';
+require __DIR__ . '/Rust.php';
 
 use Wiqa\Engine\Sql;
-
-final class Rust
-{
-    private \FFI $ffi;
-
-    public function __construct(string $library)
-    {
-        $this->ffi = \FFI::cdef('uint8_t *wiqa_alloc(uint32_t); void wiqa_free(uint8_t *, uint32_t);
-            uint8_t *wiqa_call_native(uint32_t, const uint8_t *, uint32_t, uint32_t *);', $library);
-    }
-
-    /** @param list<string> $args */
-    public function call(int $op, array $args): string
-    {
-        $bytes = implode('', array_map(fn (string $arg): string => pack('V', strlen($arg)) . $arg, $args));
-        $in = $this->ffi->wiqa_alloc(strlen($bytes));
-        \FFI::memcpy($in, $bytes, strlen($bytes));
-        $length = $this->ffi->new('uint32_t');
-        $out = $this->ffi->wiqa_call_native($op, $in, strlen($bytes), \FFI::addr($length));
-        $answer = \FFI::string($out, $length->cdata);
-        $this->ffi->wiqa_free($in, strlen($bytes));
-        $this->ffi->wiqa_free($out, $length->cdata);
-        return $answer;
-    }
-}
 
 const WORDS = ["'", '"', '`', ' ', ' ', ' ', 'a', '1', ',', ', ', '--', '-- ', '/*', '*/', '*/*', '/*!', '/*!50000', '/*M!', '#', '\\', '(', ')', '=', ';', '-5', 'name',
     'ع', '٣', "\u{A0}", "\u{85}", '½', 'é', '😀', "\n", '%s', '%(a)s', '%', '?', ':a', '::', '$1', '$', '1.5', '1e5', '2e-3', '.', '-', '+', '<', '>', '|', '&', "N'", "E'", 'n', 'E',
     ' IN (', ' ORDER BY ', ' GROUP BY ', 'SELECT ', 'DISTINCT ', ' FROM ', ' WHERE ', ' OR ', ' AND ', ' LIMIT ', ' BETWEEN ', ' INSERT ', ' INTO ', ' asc', ' desc',
-    ' UNION ', ' sleep(', 'null', 'or', '1=1', "''", '""', "\x01", "\u{212A}", 'benchmar', 'x_1', '[', ']', '$$'];
+    ' UNION ', ' sleep(', 'null', 'or', '1=1', "''", '""', "\x01", "\u{212A}", 'benchmar', 'x_1', '[', ']', '$$', '$$', '$a$', '$a$', '/*', 'OR'];
 // what the rules on lists and negative numbers look at
 const CLAUSES = ['insert', 'INTO', 'replace', 'SELECT', 'select', 'distinct', 'in', 'IN', '(', '(', ')', 'order', 'group', 'by', 'by', ',', ',', ',', ',', 'a', 'b', 'a', '1', '2',
     '-5', '-5', '-', 'asc', 'DESC', '.', 'a.b', 'where', '=', '<', '>', 'and', 'limit', 'between', 'interval', '/* */', '`q`', '"q"', '?', 'from', 'set', 'values', 'as', 'null', '*', 'case', 'x', "'s'"];
@@ -48,7 +24,24 @@ const TEMPLATES = ["SELECT * FROM t WHERE a = '{}'", 'SELECT * FROM t WHERE a = 
 const FRAMES = ['SELECT {} FROM t', 'insert into t select {}', 'replace t select distinct {}', 'SELECT 1 ORDER BY {}', 'SELECT 1 ORDER BY 1, {} limit 2', 'SELECT 1 group by {}', 'a in ({})',
     'a IN (1, {})', 'a in (select {})', 'SELECT t{} x', 'a = {}', 'f({})', 'a in ({}, 2)', 'SELECT 1 /**/ ORDER BY x{}', 'a between {} and 2', 'where ( /* */ {}', 'x {}', 'limit {}', 'SELECT /*!50000 2*/*{} FROM t -- */', 'SELECT /*M!{}*/*{} -- */', '/*!{} */ a in ({})', 'SELECT /*!50000 {}*/'];
 const ITEMS = ['a', '1', '-1', '2', 'a.b', 't.a desc', 'b ASC', '-a', '1.5', 'null', "'s'", '`q`', 'x y', '.', '', '- 2', '1 .a', 'a .b', '"q".a', '*'];
-const DIALECTS = ['mysql', 'mariadb', 'postgresql', 'sqlite', 'mssql', 'oracle', ''];
+const DIALECTS = ['mysql', 'mariadb', 'postgresql', 'sqlite', 'mssql', 'oracle', 'cockroachdb', ''];
+
+/**
+ * As the engine compares letters, and as the guard does: without their case. The Rust engine is then given both in lower case.
+ *
+ * @param list<string> $users
+ */
+function judged(string $sql, array $users, string $dialect, bool $anyCase): string
+{
+    $found = Sql::check($sql, $anyCase ? array_map(strtolower(...), $users) : $users, $dialect, $anyCase);
+    return $found === null ? '' : "{$found->kind}\t{$found->location}\t{$found->detail}";
+}
+
+/** @param list<string> $users */
+function expected(Rust $rust, string $sql, array $users, string $dialect, bool $anyCase): string
+{
+    return $rust->call(1, $anyCase ? [strtolower($sql), $dialect, ...array_map(strtolower(...), $users)] : [$sql, $dialect, ...$users]);
+}
 
 function pick(array $from): string
 {
@@ -73,7 +66,7 @@ function characters(Rust $rust, int $part, int $parts): int
         }
         $c = mb_chr($code, 'UTF-8');
         foreach ([["SELECT x{$c}or", "x{$c}or"], ["SELECT 1 WHERE a = -$c", "-$c"], ["SELECT 1 WHERE a ={$c}-5", '-5'], ["SELECT 5--{$c}1 OR 2", '1 OR 2']] as [$sql, $user]) {
-            if ((Sql::check($sql, [$user], 'mysql') === null) !== ($rust->call(1, [$sql, 'mysql', $user]) === '')) {
+            if (judged($sql, [$user], 'mysql', false) !== expected($rust, $sql, [$user], 'mysql', false)) {
                 printf("U+%04X in %s\n", $code, json_encode($sql));
                 $different++;
             }
@@ -99,9 +92,10 @@ function many(Rust $rust, int $cases): int
             $rows[mt_rand(0, count($rows) - 1)] = $users[mt_rand(0, count($users) - 1)];
         }
         $sql = 'INSERT INTO t VALUES (' . implode('), (', $rows) . ')';
-        $expected = $rust->call(1, [$sql, $dialect, ...$users]) !== '';
+        $anyCase = $case % 2 === 0;
+        $expected = expected($rust, $sql, $users, $dialect, $anyCase) !== '';
         $found += $expected ? 1 : 0;
-        if ((Sql::check($sql, $users, $dialect) !== null) !== $expected) {
+        if ((judged($sql, $users, $dialect, $anyCase) !== '') !== $expected) {
             $different++;
         }
     }
@@ -151,9 +145,9 @@ for ($case = 0; $case < $cases; $case++) {
     }
     shuffle($users);
     $dialect = pick(DIALECTS);
-    $answer = Sql::check($sql, $users, $dialect);
-    $php = $answer === null ? '' : "{$answer->kind}\t{$answer->location}\t{$answer->detail}";
-    $expected = $rust->call(1, [$sql, $dialect, ...$users]);
+    $anyCase = $case % 2 === 0 && !str_contains($sql, '/*M!'); // MariaDB reads this mark only in capitals
+    $php = judged($sql, $users, $dialect, $anyCase);
+    $expected = expected($rust, $sql, $users, $dialect, $anyCase);
     $found += $expected === '' ? 0 : 1;
     if ($php !== $expected && ++$different <= 10) {
         echo json_encode(['sql' => $sql, 'dialect' => $dialect, 'users' => $users, 'rust' => $expected, 'php' => $php], JSON_UNESCAPED_UNICODE), "\n";

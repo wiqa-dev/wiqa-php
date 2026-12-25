@@ -14,6 +14,8 @@ use Wiqa\Engine\Text;
  */
 final class Inputs
 {
+    /** Fields that hold a password or a code. */
+    public const SECRET_NAME = '/(^|[_\-.])(pass(word|phrase)?|passwd|pwd|otp|pin|passcode)$|[a-z]Pass(word|phrase)$/iD';
     private const MOST_BYTES = 16_000_000;
     /** Memory the texts may take, each with about so much besides its own bytes. */
     private const MOST_KEPT = 24_000_000;
@@ -37,17 +39,21 @@ final class Inputs
     private const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-';
     private const SHORTEST_BASE64 = 8;
     private const SHORTEST_PIECE = 3;
+    private const NO_OPERATOR = '(?!.*\b(?:or|and|xor|not|is|in|i?like|rlike|regexp|glob|match|between|div|mod|collate)\b)';
     /**
      * Words people write that raw SQL of an app may hold too, and that do nothing by themselves: a name in quotes or brackets,
-     * count(*). Between quotes no operator may stand: 'or 1 or' closes the app's own quotes and opens them again.
+     * one with a quote on one side (my dogs' toys, the 'new arrivals'), count(*). Beside quotes no operator may stand:
+     * 'or 1 or' closes the app's own quotes and opens them again.
      */
-    private const EVERYDAY_PIECE = '/^(?:\(?([\'"`])(?!.*\b(?:or|and|xor|not|is|in|i?like|rlike|regexp|glob|match|between|div|mod|collate)\b)[\w .:@\x80-\xFF]+\1\)?'
-        . '|(?:count|max|min|sum|avg|now|lower|upper|date|coalesce)\((?:\w*|\*)\))$/Dis';
+    private const EVERYDAY_PIECE = '/^(?:\(?([\'"`])' . self::NO_OPERATOR . '[\w .:@\x80-\xFF]+\1\)?'
+        . '|[\'"`]?' . self::NO_OPERATOR . '[\w\x80-\xFF]+[\'"`]?|(?:count|max|min|sum|avg|now|lower|upper|date|coalesce)\((?:\w*|\*)\))$/Dis';
     /** Path parameters start this early at the latest. */
     private const MOST_SEGMENTS = 32;
 
     /** @var list<string> */
     private array $texts = [];
+    /** @var list<string> words and numbers alone: no attack on a statement, but a host or a name in a template */
+    private array $plain = [];
     /** @var list<string> as sent, LONG bytes or more */
     private array $long = [];
     /** @var array<int|string, true> */
@@ -78,11 +84,15 @@ final class Inputs
         }
         $this->walk($sent->query, 0);
         $this->walk($sent->body, 0);
+        $this->walk($sent->pairs, 0);
+        $this->text($sent->text, 0);
         $this->path($sent->path);
         $this->text($sent->target, 0);
         $this->walk(Facts::pairs(explode('?', $sent->target, 2)[1] ?? ''), 0);
         $this->walk($sent->cookies, 0);
-        $this->walk($sent->files, 0);
+        foreach ($sent->files as $file) {
+            $this->walk([$file->field, $file->name, $file->folders, $file->type], 0);
+        }
         foreach ($sent->headers as $name => $value) {
             if ($name !== 'cookie') {
                 $this->text($value, 0); // apps log the browser, the address before the proxy... and build queries from them
@@ -98,6 +108,12 @@ final class Inputs
     public function strings(): array
     {
         return $this->texts;
+    }
+
+    /** @return list<string> the words and numbers that strings() leaves out */
+    public function plain(): array
+    {
+        return $this->plain;
     }
 
     /**
@@ -158,6 +174,8 @@ final class Inputs
         } elseif (is_int($node) || is_float($node)) {
             if ($node < 0 || is_float($node)) {
                 $this->keep((string) $node); // 5 is one number wherever it stands, and never an attack
+            } else {
+                $this->plain[] = (string) $node;
             }
         } elseif (is_array($node) || $node instanceof \stdClass) {
             foreach ((array) $node as $key => $value) {
@@ -177,6 +195,7 @@ final class Inputs
             return;
         }
         if (self::isPlain($text)) {
+            $this->plain[] = $text;
             foreach (self::decoded($text) as $form) {
                 $this->text($form, $decoded + 1); // base64 looks like a word
             }
@@ -364,7 +383,7 @@ final class Inputs
      */
     private static function tells(string $piece): bool
     {
-        $quoted = strpbrk($piece, '\'"`') !== false;
+        $quoted = strpbrk($piece, '\'"`') !== false || str_contains($piece, '$$'); // $$ opens a string on PostgreSQL
         if (!$quoted && strpbrk($piece, " \t\r\n") !== false) {
             return Sql::meaningful($piece);
         }

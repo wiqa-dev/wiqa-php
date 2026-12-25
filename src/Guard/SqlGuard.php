@@ -6,6 +6,7 @@ namespace Wiqa\Guard;
 
 use Wiqa\Engine\Many;
 use Wiqa\Engine\Sql;
+use Wiqa\Finding;
 use Wiqa\Visit;
 
 /** Judges a statement right before the database gets it. */
@@ -30,19 +31,31 @@ final class SqlGuard
 
     private const FEW = 1_000;
 
-    /** @param string $driver the name PDO gives the server: mysql, pgsql, sqlite... */
-    public static function check(string $sql, string $driver): void
+    /** The engine's name for a server, from the one PDO, Laravel or Doctrine gives it. */
+    public static function dialect(string $driver): string
     {
-        Visit::judge('sql', static function (Visit $visit) use ($sql, $driver): void {
-            if ($visit->passed("$driver $sql")) {
+        return self::DIALECTS[$driver] ?? $driver;
+    }
+
+    /** @param string $dialect from dialect() */
+    public static function check(string $sql, string $dialect): void
+    {
+        Visit::judge('sql', static function (Visit $visit) use ($sql, $dialect): void {
+            $judged = $visit->passed("$dialect $sql");
+            if ($judged === $visit->stored->count()) {
                 return;
             }
-            $finding = Sql::check($sql, self::judged($visit), self::DIALECTS[$driver] ?? $driver, true, self::long($visit, strlen($sql)));
+            $finding = $judged === null ? Sql::check($sql, self::judged($visit), $dialect, true, self::long($visit, strlen($sql))) : null;
+            if ($finding === null) {
+                $stored = self::worth($visit->storedTexts($judged ?? 0, strlen($sql)));
+                $second = $stored === [] ? null : Sql::check($sql, $stored, $dialect, true);
+                $finding = $second === null ? null : new Finding('second-order-injection', $second->location, $second->kind);
+            }
             if ($finding !== null) {
                 $visit->handle($finding);
                 return;
             }
-            $visit->pass("$driver $sql");
+            $visit->pass("$dialect $sql");
         });
     }
 
@@ -50,15 +63,25 @@ final class SqlGuard
     private static function judged(Visit $visit): array|Many
     {
         return $visit->derived('sql', static function (array $texts): array|Many {
-            $judged = [];
-            foreach ($texts as $text) {
-                $text = strtolower($text);
-                if (!isset(self::COMMON[$text]) && Sql::meaningful($text) && preg_match(self::EVERYDAY, $text) !== 1) {
-                    $judged[] = $text;
-                }
-            }
+            $judged = self::worth($texts);
             return count($judged) > self::FEW ? new Many($judged) : $judged;
         });
+    }
+
+    /**
+     * @param list<string> $texts
+     * @return list<string> those that can be an attack, in lower case
+     */
+    private static function worth(array $texts): array
+    {
+        $judged = [];
+        foreach ($texts as $text) {
+            $text = strtolower($text);
+            if (!isset(self::COMMON[$text]) && Sql::meaningful($text) && preg_match(self::EVERYDAY, $text) !== 1) {
+                $judged[] = $text;
+            }
+        }
+        return $judged;
     }
 
     /** @return iterable<string> */

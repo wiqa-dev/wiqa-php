@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Wiqa\Facts;
 use Wiqa\Inputs;
+use Wiqa\SentFile;
 
 final class InputsTest extends TestCase
 {
@@ -36,7 +37,7 @@ final class InputsTest extends TestCase
         yield 'tags' => [new Facts(query: ['f' => "x' <b>or</b> 1=1"]), $attack];
         yield 'blanks' => [new Facts(query: ['f' => " \u{200B}\0\u{A0}$attack\u{3000} \u{FEFF}"]), $attack];
         yield 'capital letters' => [new Facts(query: ['f' => "É' OR 1=1"]), "é' or 1=1"];
-        yield 'uploaded file' => [new Facts(files: ['f' => [["$attack.png", 'image/png']]]), "$attack.png"];
+        yield 'uploaded file' => [new Facts(files: [new SentFile('f', "$attack.png", 'image/png', null)]), "$attack.png"];
         yield 'proxy' => [new Facts(headers: ['x-forwarded-for' => $attack]), $attack];
         yield 'the rest of a path' => [new Facts(path: "/page/'/**/or/**/1=1"), "'/**/or/**/1=1"];
         yield 'address as sent' => [new Facts(target: "/a?q='%20or'"), "/a?q='%20or'"];

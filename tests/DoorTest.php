@@ -1,0 +1,247 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Wiqa\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Wiqa\Answer;
+use Wiqa\Facts;
+use Wiqa\Reply\Reply;
+use Wiqa\SentFile;
+use Wiqa\Visit;
+use Wiqa\Wiqa;
+
+/** What is judged by the request alone and by the answer alone, without any framework. */
+final class DoorTest extends TestCase
+{
+    private const FORM = ['host' => 'shop.example', 'cookie' => 's=1'];
+    private string $dir;
+    /** @var list<string> */
+    private array $log = [];
+
+    protected function setUp(): void
+    {
+        $this->dir = sys_get_temp_dir() . '/wiqa-test-' . bin2hex(random_bytes(6));
+    }
+
+    protected function tearDown(): void
+    {
+        Visit::end();
+        array_map(unlink(...), glob("$this->dir/*") ?: []);
+        @rmdir($this->dir);
+    }
+
+    /**
+     * One request from begin to end.
+     *
+     * @param array<string, mixed> $options
+     */
+    private function send(Facts $facts, array $options = [], ?Reply $reply = null, ?callable $app = null): ?Answer
+    {
+        $wiqa = new Wiqa($options + ['mode' => 'block', 'stateDir' => $this->dir], function (string $line): void {
+            $this->log[] = explode(' | ', $line)[0];
+        });
+        $visit = $wiqa->begin(static fn (): Facts => $facts);
+        if ($visit->answer !== null) {
+            $visit->leave();
+            return $visit->answer;
+        }
+        $app !== null && $app($visit);
+        $answer = $wiqa->finish($visit, $reply ?? new Reply(200));
+        $visit->leave();
+        return $answer;
+    }
+
+    private static function kind(?Answer $answer): string
+    {
+        $body = $answer === null ? [] : json_decode($answer->body, true);
+        return $body['kind'] ?? $body['error'] ?? '';
+    }
+
+    /** @return iterable<string, array{Facts, string}> */
+    public static function attacks(): iterable
+    {
+        yield 'operator' => [new Facts(body: ['password' => ['$ne' => '']]), 'nosql-operator'];
+        yield 'operator in JSON nobody parsed' => [new Facts(text: '{"password": {"$ne": ""}}'), 'nosql-operator'];
+        yield 'markup' => [new Facts(query: ['q' => '<script>x()</script>']), 'xss'];
+        yield 'pattern' => [new Facts(query: ['q' => '(a+)+$']), 'regex-dos'];
+        yield 'object' => [new Facts(body: ['d' => 'O:8:"Evil\Obj":0:{}']), 'unsafe-deserialization'];
+        yield 'object in a list' => [new Facts(body: ['d' => 'a:1:{i:0;O:8:"Evil\Obj":0:{}}']), 'unsafe-deserialization'];
+        yield 'object in a cookie in base64' => [new Facts(cookies: ['d' => base64_encode('O:8:"Evil\Obj":0:{}')]), 'unsafe-deserialization'];
+        yield 'object as the body' => [new Facts(text: 'O:8:"Evil\Obj":0:{}'), 'unsafe-deserialization'];
+        yield 'xml' => [new Facts(text: '<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a>&x;</a>'), 'xml-external-entity'];
+        yield 'xml in UTF-16' => [new Facts(text: mb_convert_encoding('<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]>', 'UTF-16LE')), 'xml-external-entity'];
+        yield 'file' => [new Facts(files: [new SentFile('f', 'me.php', 'image/png', __FILE__)]), 'malicious-upload'];
+        yield 'markup in the name of a file' => [new Facts(files: [new SentFile('f', '<img src=x onerror=x()>.txt', 'text/plain', null)]), 'xss'];
+        yield 'too deep' => [new Facts(text: str_repeat('[', 300) . str_repeat(']', 300)), 'oversized-input'];
+    }
+
+    #[DataProvider('attacks')]
+    public function testAttacksInTheRequest(Facts $facts, string $kind): void
+    {
+        self::assertSame($kind, self::kind($this->send($facts)));
+        self::assertNull($this->send($facts, ['mode' => 'monitor']));
+        self::assertCount(2, $this->log);
+    }
+
+    public function testOrdinaryRequestsPass(): void
+    {
+        $facts = new Facts(
+            method: 'POST',
+            path: '/orders/5',
+            query: ['$top' => '10', 'q' => 'a < b, O: 5'],
+            body: ['schema' => ['$ref' => '#/x'], 'price' => '$5', 'note' => 'a:1:{i:0;s:3:"O:8";}', 'token' => base64_encode('Order number 5')],
+            cookies: ['s' => 'eyJpdiI6IjEyMyJ9'],
+            headers: self::FORM + ['origin' => 'https://www.shop.example'],
+            files: [new SentFile('f', 'تقرير.txt', 'text/plain', null, static fn () => fopen('data://text/plain,hello', 'rb'))],
+            text: '<?xml version="1.0" encoding="UTF-8"?><a>1</a>',
+        );
+        self::assertNull($this->send($facts));
+        self::assertSame([], $this->log);
+    }
+
+    public function testHtmlFields(): void
+    {
+        $facts = new Facts(path: '/posts/7/', body: ['blocks' => [['html' => '<script>x()</script>']]]);
+        self::assertNull($this->send($facts, ['htmlFields' => ['/posts/*' => ['blocks.html']]]));
+        self::assertSame('xss', self::kind($this->send($facts, ['htmlFields' => ['/posts/*' => ['title'], '/posts' => ['blocks.html']]])));
+    }
+
+    public function testRequestsFromOtherSites(): void
+    {
+        $forged = new Facts('POST', cookies: ['s' => '1'], headers: self::FORM + ['origin' => 'https://evil.example.net', 'sec-fetch-site' => 'cross-site']);
+        self::assertSame('cross-site-request', self::kind($this->send($forged, ['crossSite' => 'block'])));
+        self::assertNull($this->send($forged));
+        self::assertNull($this->send($forged, ['crossSite' => 'block', 'trustedOrigins' => ['https://evil.example.net']]));
+        self::assertNull($this->send(new Facts('GET', cookies: ['s' => '1'], headers: $forged->headers), ['crossSite' => 'block']));
+        self::assertNull($this->send(new Facts('POST', headers: ['origin' => 'https://evil.example.net', 'host' => 'shop.example']), ['crossSite' => 'block']));
+        self::assertCount(2, $this->log);
+    }
+
+    public function testAnAddressIsBannedAfterItsAttacks(): void
+    {
+        $attack = new Facts(query: ['q' => '<script>x()</script>'], peer: '203.0.113.9');
+        $options = ['banAfter' => 2, 'bansFile' => "$this->dir/bans", 'eventsFile' => "$this->dir/events"];
+        mkdir($this->dir);
+        self::assertSame('xss', self::kind($this->send($attack, $options)));
+        self::assertNull($this->send(new Facts(peer: '203.0.113.9'), $options));
+        self::assertSame('xss', self::kind($this->send($attack, $options)));
+        $answer = $this->send(new Facts(peer: '203.0.113.9'), $options);
+        self::assertSame('banned_by_wiqa', self::kind($answer));
+        self::assertGreaterThan(890, (int) $answer->headers['Retry-After']);
+        self::assertNull($this->send(new Facts(peer: '203.0.113.99'), $options));
+        self::assertMatchesRegularExpression('/^\d+ 203\.0\.113\.9\n$/D', file_get_contents("$this->dir/bans"));
+        $events = array_map(json_decode(...), file("$this->dir/events"));
+        self::assertSame(['blocked', 'blocked', 'banned'], array_column($events, 'action'));
+        self::assertStringNotContainsString('203.0.113.9', implode('', array_map(file_get_contents(...), glob("$this->dir/??"))), 'no address is kept');
+    }
+
+    public function testTheFileOfAnotherAppBansToo(): void
+    {
+        mkdir($this->dir);
+        $options = ['banAfter' => 2, 'bansFile' => "$this->dir/bans"];
+        file_put_contents("$this->dir/bans", time() - 5 . " 203.0.113.7\n" . time() + 60 . " 203.0.113.8\n");
+        self::assertNull($this->send(new Facts(peer: '203.0.113.7'), $options));
+        self::assertSame('banned_by_wiqa', self::kind($this->send(new Facts(peer: '203.0.113.8'), $options)));
+    }
+
+    public function testThisMachineIsNeverBannedAndTheProxyIsNamed(): void
+    {
+        $attack = new Facts(query: ['q' => '<script>x()</script>'], headers: ['x-forwarded-for' => '203.0.113.9'], peer: '127.0.0.1', socket: '127.0.0.1');
+        for ($i = 0; $i < 3; $i++) {
+            self::assertSame('xss', self::kind($this->send($attack, ['banAfter' => 1])));
+        }
+        self::assertCount(1, preg_grep('/through a proxy/', $this->log));
+    }
+
+    public function testTheHeaderOfAProxyIsReadFromItsEnd(): void
+    {
+        $facts = new Facts(headers: ['x-forwarded-for' => '1.1.1.1, 203.0.113.9, 10.0.0.2'], peer: '10.0.0.3');
+        $of = fn (int $proxies): ?string => (new Wiqa(['clientIpHeader' => 'X-Forwarded-For', 'trustedProxies' => $proxies]))->addressOf($facts);
+        self::assertSame(['10.0.0.2', '203.0.113.9'], [$of(1), $of(2)]);
+    }
+
+    public function testGuessingPasswords(): void
+    {
+        $options = ['loginLimit' => 2];
+        $try = fn (string $who, int $status, string $ip = '203.0.113.9'): string => self::kind($this->send(
+            new Facts('POST', '/login', body: ['email' => $who, 'password' => 'x'], peer: $ip), $options, new Reply($status)));
+        self::assertSame(['', '', ''], [$try('a@x', 422), $try('a@x', 200), $try('a@x', 422)]);
+        self::assertSame(['', 'login_locked_by_wiqa'], [$try('A@x ', 401), $try('a@x', 200)]);
+        self::assertSame(['', ''], [$try('b@x', 200), $try('a@x', 200, '203.0.113.10')]);
+        foreach (range(1, 5) as $i) { // one guess at each of many
+            $try("c$i@x", 401);
+        }
+        self::assertSame('login_locked_by_wiqa', $try('d@x', 200));
+        self::assertSame('', self::kind($this->send(new Facts('GET', '/login', peer: '203.0.113.9'), $options)));
+    }
+
+    /** @return iterable<string, array{string, string, bool}> */
+    public static function redirects(): iterable
+    {
+        foreach (['https://evil.example', '//evil.example/x', '/\evil.example', "https:/\\evil.example", 'https://shop.example@evil.example', "\thttps://evil.example"] as $to) {
+            yield $to => [$to, $to, true];
+        }
+        yield 'only the host' => ['evil.example', 'https://evil.example/x', true];
+        yield 'script' => ['data:,x', 'data:,x', true];
+        yield 'own path' => ['/home', '/home', false];
+        yield 'own site' => ['https://shop.example/home', 'https://shop.example/home', false];
+        yield 'chosen by the app' => ['google', 'https://accounts.google.example/o', false];
+        yield 'declared' => ['https://a.pay.example/x', 'https://a.pay.example/x', false];
+    }
+
+    #[DataProvider('redirects')]
+    public function testRedirects(string $sent, string $location, bool $refused): void
+    {
+        $facts = new Facts(query: ['next' => $sent], headers: ['host' => 'shop.example']);
+        $answer = $this->send($facts, ['redirectHosts' => ['.pay.example']], new Reply(302, ['location' => [$location]]));
+        self::assertSame($refused ? 'open-redirect' : '', self::kind($answer));
+    }
+
+    public function testErrorPagesThatShowCode(): void
+    {
+        $pages = [
+            "#0 /app/src/x.php(12): f()", 'Fatal error: x in <b>/app/x.php</b> on line <b>12</b>', '{"file":"\/app\/x.php","line":12}', 'SQLSTATE[42S02]: no such table',
+            'RuntimeException in C:\app\x.php:12',
+        ];
+        foreach ($pages as $page) {
+            $answer = $this->send(new Facts(), [], new Reply(500, [], static fn (): string => "<p>$page</p>"));
+            self::assertSame('server_error', self::kind($answer), $page);
+            self::assertStringNotContainsString('app', $answer->body);
+        }
+        self::assertNull($this->send(new Facts(), ['hideErrors' => false], new Reply(500, [], static fn (): string => $pages[0])));
+        self::assertNull($this->send(new Facts(), [], new Reply(500, [], static fn (): string => 'Something broke in our shop.php page')));
+        self::assertNull($this->send(new Facts(), [], new Reply(200, [], static fn (): string => $pages[0])));
+    }
+
+    public function testWeaknessesAreSaidOnce(): void
+    {
+        $reply = new Reply(200, [
+            'set-cookie' => ['PHPSESSID=1; path=/', 'XSRF-TOKEN=1', 'sid=1; HttpOnly; Secure', 'theme=1'],
+            'access-control-allow-origin' => ['*'], 'access-control-allow-credentials' => ['true'],
+        ]);
+        foreach ([1, 2] as $_) {
+            $this->send(new Facts(https: true), [], $reply);
+        }
+        self::assertSame(['cors-credentials-*', 'cookie-without-httponly:PHPSESSID', 'cookie-without-secure:PHPSESSID'],
+            array_map(static fn (string $line): string => explode(' ', explode('op=', $line)[1])[0], $this->log));
+    }
+
+    public function testAFileThatIsSent(): void
+    {
+        $facts = new Facts(query: ['f' => '../../secret.txt']);
+        self::assertSame('path-traversal', self::kind($this->send($facts, [], new Reply(200, file: '/app/files/../../secret.txt'))));
+    }
+
+    public function testNothingIsKeptWhereNothingCanBeWritten(): void
+    {
+        touch($this->dir);
+        $attack = new Facts(query: ['q' => '<script>x()</script>'], peer: '203.0.113.9');
+        self::assertSame('xss', self::kind($this->send($attack, ['banAfter' => 1])));
+        self::assertNull($this->send(new Facts(peer: '203.0.113.9'), ['banAfter' => 1]));
+        self::assertNotEmpty(preg_grep('/cannot write in/', $this->log));
+        unlink($this->dir);
+    }
+}

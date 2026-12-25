@@ -37,6 +37,10 @@ final class Tokens
     public static function read(string $sql, string $dialect): self
     {
         $mysql = $dialect === 'mysql' || $dialect === 'mariadb';
+        $postgres = $dialect === 'postgresql' || $dialect === 'postgres' || $dialect === 'cockroachdb';
+        $mssql = $dialect === 'mssql';
+        // [it's] is a name. Where the last one can end: none is looked for after that
+        $lastBracket = $mssql || $dialect === 'sqlite' ? (int) strrpos($sql, ']') : 0;
         $hashComments = $mysql || $dialect === ''; // elsewhere an operator: data #>> '{a}'
         $n = strlen($sql);
         $running = false; // inside /*! ... */
@@ -82,14 +86,19 @@ final class Tokens
                     $running = true;
                     $kind = self::SIGN;
                 } else {
-                    $end = strpos($sql, '*/', $i + 2);
-                    $i = $end === false ? $n : $end + 2;
+                    $i = self::commentEnd($sql, $i + 2, $postgres || $mssql);
                     $kind = self::COMMENT;
                 }
             } elseif ($running && $c === '*' && $next === '/') {
                 $i += 2;
                 $running = false;
                 $kind = self::SIGN;
+            } elseif ($c === '$' && $postgres && ($end = self::dollarEnd($sql, $i)) > $i) {
+                $i = $end;
+                $kind = self::STRING;
+            } elseif ($c === '[' && $i < $lastBracket) {
+                $i = $mssql ? self::quoted($sql, $i + 1, ']', false) : (int) strpos($sql, ']', $i) + 1; // SQL Server: ]] stands for ]
+                $kind = self::QUOTED_NAME;
             } elseif (($end = self::parameterEnd($sql, $i, $c)) > $i) {
                 $i = $end;
                 $kind = self::PARAMETER;
@@ -170,6 +179,40 @@ final class Tokens
         }
         $code = Text::wide($sql, $i)[0];
         return Text::isWideBlank($code) || ($code >= 0x80 && $code <= 0x9F);
+    }
+
+    /** On PostgreSQL and SQL Server a comment inside a comment ends for itself. */
+    private static function commentEnd(string $sql, int $i, bool $nested): int
+    {
+        $end = strpos($sql, '*/', $i);
+        $inner = $nested ? strpos($sql, '/*', $i) : false;
+        for ($open = 1; $open > 0; $i = $at + 2) {
+            if ($end === false && $inner === false) {
+                return strlen($sql);
+            }
+            $opens = $inner !== false && ($end === false || $inner < $end);
+            $open += $opens ? 1 : -1;
+            $at = $opens ? $inner : $end;
+            // only the one that was passed is looked for again, so that "/*/*/*..." is not slow
+            $end = $end !== false && $end < $at + 2 ? strpos($sql, '*/', $at + 2) : $end;
+            $inner = $inner !== false && $inner < $at + 2 ? strpos($sql, '/*', $at + 2) : $inner;
+        }
+        return $i;
+    }
+
+    /** PostgreSQL: $$it's$$ and $tag$ ... $tag$ are strings. Answers $i when none starts here. */
+    private static function dollarEnd(string $sql, int $i): int
+    {
+        if (Text::wordBefore($sql, $i)) {
+            return $i; // a$b$ is a name
+        }
+        $after = strspn($sql, Text::DIGITS, $i + 1, 1) === 1 ? $i + 1 : Text::wordEnd($sql, $i + 1);
+        if (($sql[$after] ?? '') !== '$') {
+            return $i;
+        }
+        $mark = substr($sql, $i, $after + 1 - $i);
+        $end = strpos($sql, $mark, $after + 1);
+        return $end === false ? strlen($sql) : $end + strlen($mark);
     }
 
     /** The end of a string whose opening quote ends at $i. A doubled quote is a part of it. */

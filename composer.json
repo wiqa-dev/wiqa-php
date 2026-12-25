@@ -1,6 +1,6 @@
 {
     "name": "wiqa/wiqa",
-    "description": "In-app SQL injection protection for Laravel: judges the exact query your app is about to run.",
+    "description": "In-app protection for PHP and Laravel: judges the exact query, command, path or request your app is about to use.",
     "type": "library",
     "license": "FSL-1.1-ALv2",
     "homepage": "https://wiqa.shift-agency.net",

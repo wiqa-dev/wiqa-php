@@ -20,6 +20,12 @@ final class Text
         0x2004 => true, 0x2005 => true, 0x2006 => true, 0x2007 => true, 0x2008 => true, 0x2009 => true, 0x200A => true,
         0x2028 => true, 0x2029 => true, 0x202F => true, 0x205F => true, 0x3000 => true,
     ];
+    /** The same, for strtr(). The first is a control character too, and stays one. */
+    private const PLAIN_BLANKS = [
+        "\u{85}" => "\v", "\u{A0}" => ' ', "\u{1680}" => ' ', "\u{2000}" => ' ', "\u{2001}" => ' ', "\u{2002}" => ' ', "\u{2003}" => ' ',
+        "\u{2004}" => ' ', "\u{2005}" => ' ', "\u{2006}" => ' ', "\u{2007}" => ' ', "\u{2008}" => ' ', "\u{2009}" => ' ', "\u{200A}" => ' ',
+        "\u{2028}" => ' ', "\u{2029}" => ' ', "\u{202F}" => ' ', "\u{205F}" => ' ', "\u{3000}" => ' ',
+    ];
     private const REMEMBERED = 4096;
 
     /** @var array<string, array{list<int>, list<int>}>|null */
@@ -53,6 +59,12 @@ final class Text
         }
         $valid = $code >= $least && $code <= 0x10FFFF && ($code < 0xD800 || $code > 0xDFFF);
         return $valid ? [$code, $length] : [-1, 1];
+    }
+
+    /** The text with its blanks beyond ASCII written as plain ones. */
+    public static function plainBlanks(string $text): string
+    {
+        return strtr($text, self::PLAIN_BLANKS);
     }
 
     public static function isWideBlank(int $code): bool
