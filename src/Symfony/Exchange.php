@@ -31,7 +31,7 @@ final class Exchange
             path: $request->getPathInfo(),
             query: $request->query->all(),
             body: $body,
-            cookies: array_filter($request->cookies->all(), is_string(...)),
+            cookies: Facts::cookies($request->cookies->all()),
             headers: $headers,
             peer: $request->getClientIp(),
             https: $request->isSecure(),

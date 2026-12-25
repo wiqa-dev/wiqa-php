@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Wiqa\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/** A page without a framework, over real HTTP. */
+final class PlainTest extends TestCase
+{
+    private const SQL = "zz' union select 'TOP' -- ";
+
+    /** @var array<string, Server> */
+    private static array $servers;
+
+    public static function setUpBeforeClass(): void
+    {
+        self::$servers = ['monitor' => Server::start('monitor'), 'block' => Server::start('block')];
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        array_map(static fn (Server $server) => $server->stop(), self::$servers);
+    }
+
+    /** @return iterable<string, array{string, array<string, mixed>, string}> path, request, what shows that it works */
+    public static function attacks(): iterable
+    {
+        $q = '?q=' . rawurlencode(self::SQL);
+        $form = ['method' => 'POST', 'header' => 'Content-Type: application/x-www-form-urlencoded'];
+        $upload = "--XX\r\nContent-Disposition: form-data; name=\"f[a][]\"; filename=\"x.php\"\r\nContent-Type: image/png\r\n\r\n<?php a();\r\n--XX--\r\n";
+        yield 'after some output' => ["/raw$q", [], 'TOP'];
+        yield 'in a form' => ['/raw', $form + ['content' => 'q=' . rawurlencode(self::SQL)], 'TOP'];
+        yield 'refusal caught by the page' => ["/caught$q", [], 'TOP'];
+        yield 'page threw the buffer away' => ["/clean$q", [], 'TOP'];
+        yield 'mysqli' => ["/mysqli$q", [], 'ran'];
+        yield 'upload in a tree' => ['/', ['method' => 'POST', 'header' => 'Content-Type: multipart/form-data; boundary=XX', 'content' => $upload], 'ok'];
+        yield 'cookie in a tree' => ['/', ['header' => 'Cookie: a[b]=' . rawurlencode('O:8:"Evil\Obj":0:{}')], 'ok'];
+        yield 'JSON called text' => ['/', ['method' => 'POST', 'header' => 'Content-Type: text/plain', 'content' => '{"q":{"$ne":1}}'], 'ok'];
+    }
+
+    /** @param array<string, mixed> $request */
+    #[DataProvider('attacks')]
+    public function testAttacksWorkInMonitorAndEndInBlock(string $path, array $request, string $works): void
+    {
+        [$status, $body] = self::$servers['monitor']->ask($path, $request);
+        self::assertSame(200, $status);
+        self::assertStringContainsString($works, $body);
+
+        [$status, $body] = self::$servers['block']->ask($path, $request);
+        self::assertSame(403, $status, $body);
+        self::assertSame('blocked_by_wiqa', json_decode($body, true)['error'] ?? null, $body);
+    }
+
+    public function testARedirectToAnotherSite(): void
+    {
+        $path = '/go?q=' . rawurlencode('https://evil.example/x');
+        self::assertContains('Location: https://evil.example/x', self::$servers['monitor']->ask($path)[2]);
+        [$status, , $headers] = self::$servers['block']->ask($path);
+        self::assertSame(403, $status);
+        self::assertStringNotContainsString('evil', implode("\n", $headers));
+    }
+
+    #[DataProvider('modes')]
+    public function testOrdinaryPages(string $mode): void
+    {
+        $server = self::$servers[$mode];
+        self::assertSame('before ["mine"]', $server->ask('/raw?q=mine')[1]);
+        self::assertSame('kept', $server->ask('/restart')[1]);
+        self::assertSame(3_000_000, strlen($server->ask('/long')[1]));
+        [$status, $body, $headers] = $server->ask('/exit');
+        self::assertSame([201, 'half'], [$status, $body]);
+        self::assertContains('X-Mine: 1', $headers);
+        self::assertSame('handled my own error', $server->ask('/own-handler')[1]);
+    }
+
+    public function testAnErrorOfThePageStaysPhpsOwn(): void
+    {
+        self::assertStringContainsString('Uncaught RuntimeException: my own error', self::$servers['monitor']->ask('/throw')[1]);
+    }
+
+    /** @return iterable<array{string}> */
+    public static function modes(): iterable
+    {
+        yield ['monitor'];
+        yield ['block'];
+    }
+}

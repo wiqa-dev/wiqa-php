@@ -74,14 +74,31 @@ final readonly class Facts
      */
     public static function rest(mixed $parsed, string $type, mixed $stream): array
     {
-        $type = strtolower(trim(explode(';', $type, 2)[0]));
-        if ($stream === null || ($parsed !== [] && $parsed !== null && ($type === 'multipart/form-data' || str_ends_with($type, 'json')))) {
+        if ($stream === null) {
             return [];
         }
-        $text = (string) stream_get_contents($stream, self::MOST_BODY + 1);
-        if (stream_get_meta_data($stream)['seekable']) {
-            rewind($stream);
+        return self::restOf($parsed, $type, static function (int $most) use ($stream): string {
+            $text = (string) stream_get_contents($stream, $most);
+            if (stream_get_meta_data($stream)['seekable']) {
+                rewind($stream);
+            }
+            return $text;
+        });
+    }
+
+    /**
+     * The same for a body that is no PHP stream.
+     *
+     * @param callable(int): string $read gives so many bytes at most
+     * @return array{text?: string, pairs?: list<string>, overflow?: string, unread?: string}
+     */
+    public static function restOf(mixed $parsed, string $type, callable $read): array
+    {
+        $type = strtolower(trim(explode(';', $type, 2)[0]));
+        if ($parsed !== [] && $parsed !== null && ($type === 'multipart/form-data' || str_ends_with($type, 'json'))) {
+            return [];
         }
+        $text = $read(self::MOST_BODY + 1);
         if (strlen($text) > self::MOST_BODY) {
             return self::isFile(substr($text, 0, self::START)) ? ['unread' => 'body-not-inspected'] : ['overflow' => 'too-much-text'];
         }
@@ -89,6 +106,26 @@ final readonly class Facts
         $parts = $form && $text !== '' ? ['pairs' => self::pairs($text)] : [];
         // JSON may say that it is a form
         return $text !== '' && (!$form || str_contains('{[<', ltrim($text)[0] ?? ' ')) ? $parts + ['text' => $text] : $parts;
+    }
+
+    /**
+     * Cookies by their names: PHP makes an array of a[b]=1, and an app reads that too.
+     *
+     * @param array<mixed> $cookies
+     * @return array<string, string>
+     */
+    public static function cookies(array $cookies, string $inside = ''): array
+    {
+        $found = [];
+        foreach ($cookies as $name => $value) {
+            $name = $inside === '' ? (string) $name : "{$inside}[$name]";
+            if (is_array($value)) {
+                $found += self::cookies($value, $name);
+            } elseif (is_string($value)) {
+                $found[$name] = $value;
+            }
+        }
+        return $found;
     }
 
     /** The body as an app would read it: a JSON text is often parsed whatever type it says it has. */

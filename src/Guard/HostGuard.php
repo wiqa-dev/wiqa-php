@@ -24,10 +24,11 @@ final class HostGuard
 
     /**
      * @param bool $followed a site the user named sent the app here
+     * @param string|null $fixed the address the app itself chose for this name: the client connects there without asking
      * @return array{string, int, list<string>}|null the host, the port and its addresses when the user named it: connect to these,
      *     since the name may lead elsewhere when it is asked for again
      */
-    public static function checkUrl(string $url, bool $followed = false): ?array
+    public static function checkUrl(string $url, bool $followed = false, ?string $fixed = null): ?array
     {
         $parts = parse_url(strtr(trim($url), '\\', '/'));
         $scheme = strtolower($parts['scheme'] ?? '');
@@ -36,14 +37,19 @@ final class HostGuard
         }
         [$host, $port] = [Hosts::clean(rawurldecode($parts['host'])), $parts['port'] ?? self::PORTS[$scheme] ?? 0];
         $addresses = null;
-        Visit::judge('host', static function (Visit $visit) use ($host, $port, $followed, &$addresses): void {
+        Visit::judge('host', static function (Visit $visit) use ($host, $port, $followed, $fixed, &$addresses): void {
             if (!$followed && !isset(self::named($visit, 'all')[$host])) {
                 return;
             }
             if (self::isDeclared($visit, $host, $port) || (!$followed && self::isOnlyMentioned($visit, $host, $port))) {
                 return;
             }
-            $addresses = self::addresses($host);
+            if ($fixed !== null) {
+                $addresses = [$fixed];
+                return;
+            }
+            // asked once: a name that does not exist can take many seconds
+            $addresses = $visit->derived("addresses $host", static fn (): array => self::addresses($host));
             foreach ($addresses as $address) {
                 $inside = Hosts::inside($address);
                 if ($inside !== null) {

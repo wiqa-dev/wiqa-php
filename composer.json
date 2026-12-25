@@ -1,6 +1,17 @@
 {
     "name": "wiqa/wiqa",
-    "description": "In-app protection for PHP and Laravel: judges the exact query, command, path or request your app is about to use.",
+    "description": "In-app protection for PHP, Laravel, Symfony and Slim: judges the exact query, command, path or request your app is about to use.",
+    "keywords": [
+        "security",
+        "waf",
+        "sql-injection",
+        "xss",
+        "ssrf",
+        "laravel",
+        "symfony",
+        "slim",
+        "psr-15"
+    ],
     "type": "library",
     "license": "FSL-1.1-ALv2",
     "homepage": "https://wiqa.shift-agency.net",
@@ -13,8 +24,20 @@
         "php": ">=8.2"
     },
     "require-dev": {
+        "doctrine/dbal": "^3.8 || ^4.0",
+        "nyholm/psr7": "^1.8",
         "orchestra/testbench": "^9.0 || ^10.0 || ^11.0",
-        "phpunit/phpunit": "^11.5 || ^12.0"
+        "phpunit/phpunit": "^11.5 || ^12.0",
+        "psr/http-server-middleware": "^1.0",
+        "symfony/framework-bundle": "^6.4 || ^7.0 || ^8.0",
+        "symfony/http-client": "^6.4 || ^7.0 || ^8.0",
+        "symfony/twig-bundle": "^6.4 || ^7.0 || ^8.0"
+    },
+    "suggest": {
+        "doctrine/dbal": "3.8 or newer: queries are judged there",
+        "laravel/framework": "11 or newer: works by itself after composer require",
+        "psr/http-server-middleware": "For Slim and other PSR-15 apps: Wiqa\\Psr\\Protect",
+        "symfony/framework-bundle": "6.4 or newer: add Wiqa\\Symfony\\WiqaBundle"
     },
     "autoload": {
         "psr-4": {

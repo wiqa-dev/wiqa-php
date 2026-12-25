@@ -10,6 +10,8 @@ use Wiqa\Guard\CommandGuard;
 use Wiqa\Guard\HostGuard;
 use Wiqa\Guard\OwnerGuard;
 use Wiqa\Guard\PathGuard;
+use Wiqa\Guard\SqlGuard;
+use Wiqa\Plain\Page;
 use Wiqa\Reply\Reply;
 use Wiqa\Reply\ReplyCheck;
 use Wiqa\State\BansFile;
@@ -71,6 +73,41 @@ final class Wiqa
     public static function ownedBy(string $table, string $column = 'user_id', ?callable $sharedIf = null, bool $monitor = false): void
     {
         OwnerGuard::declare($table, $column, $sharedIf === null ? null : \Closure::fromCallable($sharedIf), $monitor);
+    }
+
+    /**
+     * For an app without a framework: the first line of each page, or of the one file all requests go through. Attacks in the
+     * request end here in block mode; calls are judged where the app uses Wiqa\Pdo\Pdo, Wiqa::sql(), command(), file() and url().
+     *
+     * @param array<string, mixed> $options
+     * @param (callable(string): mixed)|null $warn where the log lines go: PHP's own error log when none is given
+     */
+    public static function protect(array $options = [], ?callable $warn = null): void
+    {
+        Page::open(new self($options, $warn));
+    }
+
+    /**
+     * Did the login this request asked for work? Laravel and Symfony say so by themselves. Without this the status tells, and many
+     * apps answer 302 or 200 to both.
+     */
+    public static function signedIn(bool $worked): void
+    {
+        $visit = Visit::current();
+        if ($visit !== null) {
+            $visit->signedIn = $worked;
+        }
+    }
+
+    /**
+     * Judges a statement right before the app runs it, and gives it back: mysqli_query($db, Wiqa::sql($sql)).
+     *
+     * @param string $server mysql, mariadb, pgsql, sqlite, sqlsrv or oci
+     */
+    public static function sql(string $sql, string $server = 'mysql'): string
+    {
+        SqlGuard::check($sql, SqlGuard::dialect($server));
+        return $sql;
     }
 
     /** Judges a path right before the app opens it, and gives it back: file_get_contents(Wiqa::file($path)). */
