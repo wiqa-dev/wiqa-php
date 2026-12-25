@@ -35,6 +35,13 @@ final class InputsTest extends TestCase
         yield 'HTML entities' => [new Facts(query: ['f' => 'x&#39; or 1=1']), $attack];
         yield 'backslashes' => [new Facts(query: ['f' => "x\\' or 1\\=1"]), $attack];
         yield 'tags' => [new Facts(query: ['f' => "x' <b>or</b> 1=1"]), $attack];
+        yield 'tags where spaces were' => [new Facts(query: ['f' => "x'<b>or</b>1=1"]), "x' or 1=1"];
+        yield 'many spaces' => [new Facts(query: ['f' => "x'  or \t 1=1"]), $attack];
+        yield 'many more spaces' => [new Facts(query: ['f' => "x'" . str_repeat(' ', 70_000) . 'or 1=1']), $attack];
+        yield 'no spaces' => [new Facts(query: ['f' => $attack]), "x'or1=1"];
+        yield 'made a name' => [new Facts(query: ['f' => $attack]), "x'_or_1=1"];
+        yield 'a line' => [new Facts(query: ['f' => "a\r\n$attack\nb"]), $attack];
+        yield 'a parameter' => [new Facts(query: ['f' => "a&$attack&b"]), $attack];
         yield 'blanks' => [new Facts(query: ['f' => " \u{200B}\0\u{A0}$attack\u{3000} \u{FEFF}"]), $attack];
         yield 'capital letters' => [new Facts(query: ['f' => "É' OR 1=1"]), "é' or 1=1"];
         yield 'uploaded file' => [new Facts(files: [new SentFile('f', "$attack.png", 'image/png', null)]), "$attack.png"];

@@ -18,7 +18,7 @@ final class Inputs
     public const SECRET_NAME = '/(^|[_\-.])(pass(word|phrase)?|passwd|pwd|otp|pin|passcode)$|[a-z]Pass(word|phrase)$/iD';
     private const MOST_BYTES = 16_000_000;
     /** Memory the texts may take, each with about so much besides its own bytes. */
-    private const MOST_KEPT = 24_000_000;
+    private const MOST_KEPT = 36_000_000;
     private const TEXT_BYTES = 100;
     private const MOST_DEPTH = 256;
     /** How many times over a text is read as encoded. */
@@ -31,6 +31,7 @@ final class Inputs
     private const LONG = 65_536;
     /** Texts from which on they are told apart by a hash nobody outside can work out: see keep(). */
     private const MANY = 1_000;
+    private const MOST_TICKED = 100_000;
     /** What trim() and Laravel's TrimStrings take off, together: what is left is a part of the value however it was trimmed. */
     private const BLANK = '[\s\x{0}\x{85}\x{A0}\x{AD}\x{34F}\x{61C}\x{115F}\x{1160}\x{1680}\x{17B4}\x{17B5}\x{180E}\x{2000}-\x{200F}\x{2028}\x{2029}'
         . '\x{202F}\x{205F}-\x{2065}\x{206A}-\x{206F}\x{2800}\x{3000}\x{3164}\x{FEFF}\x{FFA0}\x{1D159}\x{1D173}-\x{1D17A}\x{E0020}]';
@@ -54,6 +55,8 @@ final class Inputs
     private array $texts = [];
     /** @var list<string> words and numbers alone: no attack on a statement, but a host or a name in a template */
     private array $plain = [];
+    /** @var array<string, true> words in backticks: a name in SQL, but a command of its own in a shell */
+    private array $ticked = [];
     /** @var list<string> as sent, LONG bytes or more */
     private array $long = [];
     /** @var array<int|string, true> */
@@ -108,6 +111,12 @@ final class Inputs
     public function strings(): array
     {
         return $this->texts;
+    }
+
+    /** @return list<string> strings(), and the words that only a shell gives a meaning */
+    public function forShell(): array
+    {
+        return $this->ticked === [] ? $this->texts : [...$this->texts, ...array_map(strval(...), array_keys($this->ticked))];
     }
 
     /** @return list<string> the words and numbers that strings() leaves out */
@@ -269,6 +278,7 @@ final class Inputs
                     yield $form;
                 }
             }
+            yield from Rewritten::spaced($reading);
         }
     }
 
@@ -328,6 +338,9 @@ final class Inputs
             if ($backslash) {
                 yield str_replace("'", "''", $text);
             }
+            if ($backslash || str_contains($text, '"')) {
+                yield str_replace("'", "\\'", $text); // that one sign alone
+            }
         }
         // letters beyond ASCII change their bytes with their case. ASCII ones are compared without it.
         if (function_exists('mb_strtolower') && preg_match('/[\x80-\xFF]/', $text) !== 0) {
@@ -350,6 +363,7 @@ final class Inputs
             if (str_contains('{[', $reading[0]) && ($form = stripslashes($reading)) !== $reading) {
                 yield $form;
             }
+            yield from Rewritten::spaced($reading);
         }
     }
 
@@ -359,15 +373,18 @@ final class Inputs
         // a file sent as the body itself is full of chance "words": they are looked at only as far as there is room, since an
         // upload is not to be refused for them
         $room = strlen($text) >= self::LONG && str_contains($text, "\0") ? self::MOST_KEPT >> 1 : PHP_INT_MAX;
-        foreach ([" \t\r\n", ',', ';', '|'] as $between) {
+        foreach ([" \t\r\n", ',', ';', '|', "\r\n", '&'] as $between) {
             if (strpbrk($text, $between) === false) {
                 continue;
             }
             for ($at = 0, $n = strlen($text); $at < $n; $at += $length + 1) {
                 $length = strcspn($text, $between, $at);
                 $piece = $length < self::SHORTEST_PIECE ? '' : trim(substr($text, $at, $length), " \t\r\n");
-                if (strlen($piece) >= self::SHORTEST_PIECE && strlen($piece) < self::LONG && self::tells($piece)) {
+                if (strlen($piece) >= self::SHORTEST_PIECE && strlen($piece) < self::LONG && ($between === "\r\n" || $between === '&' ? Rewritten::injects($piece) || Rewritten::runs($piece) : self::tells($piece))) {
                     $this->keep($piece);
+                } elseif (str_contains($piece, '`')) {
+                    $this->ticked[$piece] = true;
+                    $this->overflow = count($this->ticked) > self::MOST_TICKED ? 'too-many-values' : $this->overflow;
                 }
                 if ($this->overflow !== '' || $this->kept > $room) {
                     return;
@@ -388,8 +405,8 @@ final class Inputs
             return Sql::meaningful($piece);
         }
         $sign = $quoted || strpbrk($piece, '=<>;#') !== false || str_contains($piece, '--') || str_contains($piece, '/*') || str_contains($piece, '||')
-            || (strpbrk($piece, '(&+-*/') !== false && (preg_match('/\w\(/', $piece) === 1 || Sql::hasKeyword($piece)));
-        return $sign && ($quoted || strpbrk($piece, Text::WORD) !== false)
+            || Rewritten::runs($piece) || (strpbrk($piece, '(&+-*/') !== false && (preg_match('/\w\(/', $piece) === 1 || Sql::hasKeyword($piece)));
+        return $sign && ($quoted || str_contains($piece, '/*') || preg_match('/[\w\x80-\xFF]/', $piece) === 1)
             && preg_match(self::EVERYDAY_PIECE, trim($piece, ',.?!:')) !== 1;
     }
 

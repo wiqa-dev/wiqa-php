@@ -200,7 +200,7 @@ SQL is read by the rules of the server it goes to: MySQL and MariaDB, PostgreSQL
 - PHP's own functions when they are called directly, in Laravel and Symfony too: `exec`, `shell_exec`, `new Process(...)`, `file_get_contents`, `fopen`, `include`, `curl_exec`, `SoapClient`, `mysqli`, `new PDO(...)`, and Doctrine's `getNativeConnection()`. Use the calls under [Calls to guard yourself](#calls-to-guard-yourself).
 - `unserialize()` and the XML functions themselves: serialized objects and external entities are caught in the request, not where they are read.
 - A visitor who types a literal piece of the app's own raw SQL into a value that is pasted there (`name,price` or `order by name` in a search built by hand) can be refused. Bound parameters never are. And a visitor-chosen column or direction in `ORDER BY` (`name desc`) passes, so allow only the columns you mean.
-- A value the app changes in a way of its own before it goes into raw SQL or a command (letters replaced, reversed, cut in the middle): it is no longer the text the user sent. Bind the parameters there.
+- A value the app changes in a way of its own before it goes into raw SQL or a command (letters replaced, reversed, cut in the middle or at a sign such as a colon): it is no longer the text the user sent. Bind the parameters there.
 - After `Wiqa::url($url)` the client asks for the name's address again, which a hostile DNS server can answer differently, and it follows redirects by itself. Laravel's and Symfony's own clients connect to the address that was judged and have each redirect judged.
 - A host that is a bare word (`localhost`, `redis`) and not in a URL is not looked for in what the user sent.
 - Text read back from the database is not remembered from `query()` on persistent PDO connections, or with `PDO::FETCH_LAZY`. On a connection with a statement class of the app's own (`PDO::ATTR_STATEMENT_CLASS`), the values of a prepared statement are not judged: no `ownedBy`, no mass assignment there. The SQL text still is.
@@ -236,16 +236,16 @@ SQL is read by the rules of the server it goes to: MySQL and MariaDB, PostgreSQL
 
 ## Tests
 
-`vendor/bin/phpunit` runs 383 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for this version:
+`vendor/bin/phpunit` runs 390 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for this version:
 
 - all of them on PHP 8.2 with Laravel 12, on PHP 8.3, 8.4 and 8.5 with Laravel 13, and, those for PSR-15 and Symfony aside, on PHP 8.2 with Laravel 11. Composer no longer installs Laravel 11 by itself, because of its open security advisories;
 - one shop on Laravel 13 with 24 attacks and 164 ordinary visits, on SQLite, MySQL and PostgreSQL: each attack works without Wiqa, none works in block mode, and every ordinary answer is the same with and without it;
 - small apps asked over HTTP without Wiqa, in monitor and in block mode: PHP without a framework, Slim 4, Symfony 6.4, 7.4 and 8.2, with Doctrine DBAL 3 and 4. The one without a framework and Symfony also on MySQL and PostgreSQL through `pdo` and, in Symfony, `mysqli` and `pgsql`;
 - the package installed in an empty Laravel app (`tests/smoke/laravel.sh`);
-- the rules compared with the Wiqa engine on 400,000 random statements and 50,000 cases for each other check;
+- the rules compared with the Wiqa engine on 400,000 random statements and 50,000 cases for each other check, and with what it says an app may make of a text (spaces taken out, one line or word of it, decoded again): in 50,000 random texts, no form that is an attack was missing;
 - 84,313 Arabic texts, each in 6 statements built by hand: none refused.
 
-An ordinary form request with 7 statements took about 0.6 ms more in block mode, on a desktop computer. A text of 200,000 characters took 0.1 s, a request with 20,000 values 0.5 s, 1 MB of HTML up to 1 s.
+An ordinary form request with 7 statements took about 0.65 ms more in block mode, on a desktop computer. A text of 200,000 characters took 0.1 s, a request with 20,000 values 0.8 s, 1 MB of HTML up to 1.4 s.
 
 The servers were PHP's own and, for the app without a framework, `php-cgi` over FastCGI. Not tried: PHP-FPM behind nginx, Apache, Octane, FrankenPHP and RoadRunner.
 
