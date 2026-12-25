@@ -75,6 +75,24 @@ final class ClientTest extends TestCase
     }
 
     #[DataProvider('clients')]
+    public function testOptionsGivenBefore(HttpClientInterface $client): void
+    {
+        $port = self::$server->port;
+        $visit = (new Wiqa(['mode' => 'block', 'stateDir' => null], static fn (string $line): bool => true))
+            ->begin(static fn (): Facts => new Facts(query: ['url' => "http://127.0.0.1:$port/", 'to' => self::to("http://other.example:$port/sent")], target: '/'));
+        try {
+            $guarded = (new GuardedClient($client))->withOptions(['auth_bearer' => 'abc', 'headers' => ['X-Mine' => 'yes', 'X-Other' => '1'], 'resolve' => ['site.example' => '127.0.0.1', 'other.example' => '127.0.0.1']]);
+            [, $headers] = json_decode($guarded->request('GET', self::to("http://other.example:$port/sent"), ['headers' => ['x-other: 2']])->getContent(), true);
+            $headers = array_change_key_case($headers);
+            self::assertSame(['yes', '2', false], [$headers['x-mine'], $headers['x-other'], isset($headers['authorization'])]);
+            $this->expectException(Blocked::class);
+            $guarded->withOptions(['base_uri' => "http://127.0.0.1:$port/"])->request('GET', 'sent');
+        } finally {
+            $visit->leave();
+        }
+    }
+
+    #[DataProvider('clients')]
     public function testOrdinaryRedirectsAreFollowedLikeTheClientDoes(HttpClientInterface $client): void
     {
         $secret = ['auth_bearer' => 'abc', 'headers' => ['Cookie' => 'c=1', 'X-Mine' => 'yes'], 'body' => 'a=b'];

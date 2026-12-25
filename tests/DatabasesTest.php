@@ -22,6 +22,7 @@ use Wiqa\Wiqa;
  */
 final class DatabasesTest extends TestCase
 {
+    private string $dir;
     private const TABLE = 'wiqa_test_orders';
     private const SECOND_ORDER = "zz' union select 'TOP' -- ";
 
@@ -49,6 +50,8 @@ final class DatabasesTest extends TestCase
 
     protected function tearDown(): void
     {
+        array_map(unlink(...), glob("$this->dir/*") ?: []);
+        @rmdir($this->dir);
         OwnerGuard::forget();
     }
 
@@ -112,10 +115,15 @@ final class DatabasesTest extends TestCase
         return $ask;
     }
 
+    protected function setUp(): void
+    {
+        $this->dir = sys_get_temp_dir() . '/wiqa-test-' . bin2hex(random_bytes(6));
+    }
+
     /** @return list<mixed> the notes that came back */
     private function visit(string $mode, string $q, callable $app): array
     {
-        $wiqa = new Wiqa(['mode' => $mode, 'stateDir' => null], static fn (string $line): bool => true);
+        $wiqa = new Wiqa(['mode' => $mode, 'stateDir' => $this->dir], static fn (string $line): bool => true);
         $visit = $wiqa->begin(static fn (): Facts => new Facts(query: ['id' => $q], path: '/orders', target: '/orders'));
         try {
             return array_column($app($q), 'note');
@@ -192,6 +200,17 @@ final class DatabasesTest extends TestCase
         };
         self::assertSame(['mine'], $this->visit('monitor', '1', $wrong));
         $ask('commit');
+        // an id that is the column's own name makes PostgreSQL's error name it too
+        OwnerGuard::forget();
+        foreach (['user_id', '2'] as $id) {
+            try {
+                $this->visit('block', $id, $owned);
+                $answer = 'ran';
+            } catch (\Throwable $error) {
+                $answer = $error::class;
+            }
+        }
+        self::assertSame(Blocked::class, $answer);
     }
 
     #[DataProvider('drivers')]

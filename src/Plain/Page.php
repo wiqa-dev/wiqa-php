@@ -21,6 +21,8 @@ final class Page
     private bool $sent = false;
     /** Did the app throw away what was held back, and the holding with it? */
     private bool $removed = false;
+    /** Is the app done? */
+    private bool $ended = false;
 
     private function __construct(private readonly Wiqa $wiqa, private readonly Visit $visit)
     {
@@ -41,6 +43,9 @@ final class Page
         }
         $page = new self($wiqa, $visit);
         ob_start($page->show(...), self::MOST_HELD);
+        header_register_callback($page->sendHeaders(...));
+        // registered while the others run, this one comes after those of the app
+        register_shutdown_function(static fn () => register_shutdown_function($page->end(...)));
         $before = set_exception_handler(null);
         set_exception_handler(static function (\Throwable $error) use ($page, $before): void {
             if ($error instanceof Blocked) {
@@ -61,6 +66,10 @@ final class Page
             $this->removed = ($phase & PHP_OUTPUT_HANDLER_FINAL) !== 0;
             return '';
         }
+        if ($part === '' && !$this->ended && !headers_sent()) {
+            $this->removed = ($phase & PHP_OUTPUT_HANDLER_FINAL) !== 0;
+            return ''; // nothing goes out yet, and the app may still set headers
+        }
         if ($this->sent) {
             return $this->visit->blocked() === null ? $part : '';
         }
@@ -72,6 +81,37 @@ final class Page
             return '';
         }
         return $answer === null || headers_sent() ? $part : self::send($answer);
+    }
+
+    /** When nothing is held back any more and nothing was sent, the headers alone are the answer. PHP sends them when no class can be loaded. */
+    private function end(): void
+    {
+        $this->ended = true;
+        if ($this->removed && !headers_sent()) {
+            echo $this->sendHeaders();
+        }
+    }
+
+    /**
+     * The headers go out now. Usually the page was judged before; when the app threw the buffer away, as before a download, the
+     * status and the headers are still judged here.
+     *
+     * @return string the body, when Wiqa answers
+     */
+    private function sendHeaders(): string
+    {
+        if ($this->sent) {
+            return '';
+        }
+        $this->sent = true;
+        try {
+            $answer = $this->wiqa->finish($this->visit, new Reply((int) http_response_code(), self::headers(), null));
+        } catch (\Throwable) {
+            header_remove();
+            http_response_code(500);
+            return '';
+        }
+        return $answer === null ? '' : self::send($answer);
     }
 
     /** Nobody caught the refusal: the page ends here. */

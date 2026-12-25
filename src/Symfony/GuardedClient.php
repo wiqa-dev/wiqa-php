@@ -20,15 +20,18 @@ use Wiqa\Visit;
  */
 final class GuardedClient implements HttpClientInterface, ResetInterface
 {
-    use AsyncDecoratorTrait {
-        withOptions as private with;
-    }
+    use AsyncDecoratorTrait;
 
     public const MOST_REDIRECTS = 20;
     private const ABOUT_BODY = ['content-type', 'content-length', 'transfer-encoding'];
     private const SECRET = ['authorization', 'cookie', 'host'];
 
+    private const TOGETHER = ['query', 'resolve', 'extra'];
+    private const SIGNED = ['auth_basic', 'auth_bearer', 'auth_ntlm'];
+
     private int $redirects;
+    /** @var array<string, mixed> kept here and not in the client below, which would send them to every site it is led to */
+    private array $defaults = [];
 
     public function __construct(HttpClientInterface $client, int $redirects = self::MOST_REDIRECTS)
     {
@@ -39,14 +42,16 @@ final class GuardedClient implements HttpClientInterface, ResetInterface
     /** @param array<string, mixed> $options */
     public function withOptions(array $options): static
     {
-        $clone = $this->with($options);
-        $clone->redirects = $options['max_redirects'] ?? $this->redirects;
+        $this->client->withOptions($options); // says what is wrong with them
+        $clone = clone $this;
+        $clone->defaults = $this->merged($options);
         return $clone;
     }
 
     /** @param array<string, mixed> $options */
     public function request(string $method, string $url, array $options = []): ResponseInterface
     {
+        $options = $this->merged($options);
         $target = self::target($url, $options['base_uri'] ?? null);
         $place = Visit::current() === null ? null : HostGuard::checkUrl($target, false, self::fixed($target, $options));
         if ($place === null) {
@@ -84,12 +89,37 @@ final class GuardedClient implements HttpClientInterface, ResetInterface
                 $options['headers'] = self::without(self::ABOUT_BODY, $options['headers'] ?? []);
             }
             if (self::origin($to) !== self::origin($from)) {
-                unset($options['auth_basic'], $options['auth_bearer'], $options['auth_ntlm']);
+                $options = array_diff_key($options, array_flip(self::SIGNED));
                 $options['headers'] = ['Authorization' => [], 'Cookie' => []] + self::without(self::SECRET, $options['headers'] ?? []);
             }
             $context->setInfo('redirect_count', ++$count);
             $context->replaceRequest($method, $to, $place === null ? $options : self::pinned($place, $options));
         };
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    private function merged(array $options): array
+    {
+        $defaults = $this->defaults;
+        if (array_intersect_key($options, array_flip(self::SIGNED)) !== []) {
+            $defaults = array_diff_key($defaults, array_flip(self::SIGNED));
+        }
+        foreach (self::TOGETHER as $name) {
+            if (isset($options[$name], $defaults[$name])) {
+                $options[$name] += $defaults[$name];
+            }
+        }
+        if (isset($options['headers'], $defaults['headers'])) {
+            $given = [];
+            foreach ($options['headers'] as $name => $value) {
+                $given[] = strtolower(trim(is_int($name) ? explode(':', (string) $value, 2)[0] : $name));
+            }
+            $options['headers'] = array_merge(self::without($given, $defaults['headers']), [...$options['headers']]);
+        }
+        return $options + $defaults;
     }
 
     private static function target(string $url, mixed $base): string

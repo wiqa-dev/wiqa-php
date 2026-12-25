@@ -8,6 +8,7 @@ namespace Wiqa;
 final readonly class Facts
 {
     private const MOST_BODY = 8_000_000;
+    private const MOST_DEPTH = 512;
     /** So much of a body tells whether it is a file or a text. */
     private const START = 1_024;
     private const CONTROLS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1C\x1D\x1E\x1F";
@@ -26,6 +27,7 @@ final readonly class Facts
      * @param list<string> $pairs the names and values of a form as they were sent
      * @param string|null $socket the address the connection came from: a proxy's, when there is one
      * @param string $unread why the body was not looked into, though it cannot hold what an app would parse
+     * @param array<mixed> $form what a form holds that PHP did not parse, such as one sent with PUT
      */
     public function __construct(
         public string $method = 'GET',
@@ -43,6 +45,7 @@ final readonly class Facts
         public array $pairs = [],
         public ?string $socket = null,
         public string $unread = '',
+        public array $form = [],
     ) {
     }
 
@@ -70,7 +73,7 @@ final readonly class Facts
      * @param mixed $parsed what the framework made of it
      * @param string $type the Content-Type header
      * @param resource|null $stream at the start of the body; it is put back there when it can be
-     * @return array{text?: string, pairs?: list<string>, overflow?: string, unread?: string}
+     * @return array{text?: string, pairs?: list<string>, overflow?: string, unread?: string, form?: array<mixed>}
      */
     public static function rest(mixed $parsed, string $type, mixed $stream): array
     {
@@ -90,12 +93,13 @@ final readonly class Facts
      * The same for a body that is no PHP stream.
      *
      * @param callable(int): string $read gives so many bytes at most
-     * @return array{text?: string, pairs?: list<string>, overflow?: string, unread?: string}
+     * @return array{text?: string, pairs?: list<string>, overflow?: string, unread?: string, form?: array<mixed>}
      */
     public static function restOf(mixed $parsed, string $type, callable $read): array
     {
-        $type = strtolower(trim(explode(';', $type, 2)[0]));
-        if ($parsed !== [] && $parsed !== null && ($type === 'multipart/form-data' || str_ends_with($type, 'json'))) {
+        // PHP reads "application/x-www-form-urlencoded json" as a form
+        $type = strtolower(preg_split('/[;,\s]/', trim($type), 2)[0]);
+        if ($parsed !== [] && $parsed !== null && ($type === 'multipart/form-data' || preg_match('~[/+]json$~D', $type) === 1)) {
             return [];
         }
         $text = $read(self::MOST_BODY + 1);
@@ -104,6 +108,9 @@ final readonly class Facts
         }
         $form = $type === 'application/x-www-form-urlencoded';
         $parts = $form && $text !== '' ? ['pairs' => self::pairs($text)] : [];
+        if ($form && $text !== '' && ($parsed === [] || $parsed === null)) {
+            @parse_str($text, $parts['form']); // it warns of more fields than max_input_vars
+        }
         // JSON may say that it is a form
         return $text !== '' && (!$form || str_contains('{[<', ltrim($text)[0] ?? ' ')) ? $parts + ['text' => $text] : $parts;
     }
@@ -128,13 +135,15 @@ final readonly class Facts
         return $found;
     }
 
-    /** The body as an app would read it: a JSON text is often parsed whatever type it says it has. */
-    public function parsed(): mixed
+    /**
+     * The body in each way an app may read it: as the framework did, and as JSON or a form whatever type it says it has.
+     *
+     * @return list<mixed>
+     */
+    public function bodies(): array
     {
-        if (($this->body !== null && $this->body !== []) || !str_contains('{[', ltrim($this->text)[0] ?? ' ')) {
-            return $this->body;
-        }
-        return json_decode($this->text, true, 512, JSON_BIGINT_AS_STRING) ?? $this->body;
+        $json = str_contains('{[', ltrim($this->text)[0] ?? ' ') ? json_decode($this->text, true, self::MOST_DEPTH, JSON_BIGINT_AS_STRING) : null;
+        return array_values(array_filter([$this->body, $json, $this->form], static fn (mixed $body): bool => $body !== null && $body !== []));
     }
 
     private static function isFile(string $start): bool

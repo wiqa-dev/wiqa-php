@@ -28,6 +28,10 @@ final class OwnerGuard
     private const HOUR = 3_600;
     private const DAY = 86_400;
     private const ENOUGH_REQUESTS = 100;
+    /** SQLSTATE of PostgreSQL, and of MySQL and SQL Server */
+    private const NO_COLUMN = ['42703', '42S22'];
+    /** SQLite and Oracle have no state for it. Neither repeats a value in this message. */
+    private const SAYS_NO_COLUMN = '/^(?:SQLSTATE\[HY000\](?: \[\d+\])?: General error: \d+ )?(?:no such column:|(?:OCI\w+: )?ORA-00904:)/';
 
     /** @var array<string, OwnerRule> by table */
     private static array $rules = [];
@@ -169,7 +173,7 @@ final class OwnerGuard
     private static function failed(Visit $visit, OwnerRule $rule, \Throwable $error): void
     {
         $says = " ({$error->getMessage()})";
-        if (stripos($error->getMessage(), $rule->column) !== false) {
+        if (self::isAboutColumn($error, $rule->column)) {
             if ($visit->wiqa->store->first($rule->mark(), self::HOUR)) {
                 $visit->wiqa->say("wiqa: $rule->table has no column $rule->column$says, so ownedBy('$rule->table', '$rule->column') does nothing");
             }
@@ -179,6 +183,26 @@ final class OwnerGuard
             throw $error;
         }
         $visit->wiqa->say("wiqa: the owner of $rule->table could not be read$says, so this statement ran unchecked");
+    }
+
+    /**
+     * The error's own code says so. Its text alone does not: "invalid input syntax for type integer: \"user_id\"" repeats what a
+     * visitor sent.
+     */
+    private static function isAboutColumn(\Throwable $error, string $column): bool
+    {
+        for ($cause = $error; $cause !== null; $cause = $cause->getPrevious()) {
+            $state = match (true) {
+                $cause instanceof \PDOException => $cause->errorInfo[0] ?? $cause->getCode(),
+                method_exists($cause, 'getSQLState') => $cause->getSQLState(),
+                default => '',
+            };
+            $text = $cause->getMessage();
+            if ((in_array($state, self::NO_COLUMN, true) || preg_match(self::SAYS_NO_COLUMN, $text) === 1) && stripos($text, $column) !== false) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function emit(Visit $visit, OwnerRule $rule, string $detail): void

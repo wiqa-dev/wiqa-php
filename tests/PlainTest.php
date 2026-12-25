@@ -61,6 +61,16 @@ final class PlainTest extends TestCase
         [$status, , $headers] = self::$servers['block']->ask($path);
         self::assertSame(403, $status);
         self::assertStringNotContainsString('evil', implode("\n", $headers));
+        foreach (['/clean-go', '/flushed-go'] as $other) {
+            [$status, $body, $headers] = self::$servers['block']->ask(str_replace('/go', $other, $path));
+            self::assertSame([403, 'open-redirect'], [$status, json_decode($body, true)['kind'] ?? $body]);
+            self::assertStringNotContainsString('evil', implode("\n", $headers));
+            self::assertContains('Location: /home', self::$servers['block']->ask("$other?q=/home")[2]);
+        }
+        self::assertSame(403, self::$servers['block']->ask('/clean-caught?q=' . rawurlencode(self::SQL))[0]);
+        $late = '/clean-late?q=' . rawurlencode(self::SQL);
+        self::assertStringContainsString('TOP', self::$servers['monitor']->ask($late)[1]);
+        self::assertStringEndsWith('sorry', self::$servers['block']->ask($late)[1], 'the headers were gone already');
     }
 
     #[DataProvider('modes')]

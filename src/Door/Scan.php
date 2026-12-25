@@ -45,7 +45,9 @@ final class Scan
         $scan = new self();
         $scan->walk($facts->query, 'query', 0, self::ODATA);
         $scan->files($facts->files);
-        $scan->walk($facts->parsed(), 'body', 0, []);
+        foreach ($facts->bodies() as $body) {
+            $scan->walk($body, 'body', 0, []);
+        }
         foreach ($facts->cookies as $name => $value) {
             $scan->object($value, "cookie.$name");
         }

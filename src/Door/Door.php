@@ -16,6 +16,7 @@ final class Door
     private const LOCKED = 'محاولات دخول غلط كتير. حاول تاني بعد {minutes} دقيقة. / Too many failed sign-in attempts. Try again in {minutes} minutes.';
     /** So many times the limit for one account may fail from one address over all accounts. */
     private const ALL_ACCOUNTS = 4;
+    private const ONE = 'login';
     private const PROXY_HEADERS = ['cf-connecting-ip', 'x-forwarded-for', 'x-real-ip'];
     private const DAY = 86_400;
 
@@ -50,57 +51,79 @@ final class Door
         }
     }
 
-    /** Counts a login that failed, or forgives the ones before it. $worked: null when the answer does not tell. */
+    /**
+     * What became of a login. In block mode it was counted before the app was asked, so that many at once cannot all slip by; here
+     * it is taken back when it did not fail.
+     *
+     * @param bool|null $worked null when the answer does not tell
+     */
     public static function countLogin(Visit $visit, ?bool $worked): void
     {
-        $account = $worked === null || $visit->wiqa->options->loginLimit === 0 ? null : Login::account($visit->facts);
-        if ($account === null || $visit->ip === null) {
+        $counts = self::logins($visit);
+        if ($counts === []) {
             return;
         }
-        [$one, $all] = self::counts($visit);
-        [$name, $place] = self::names($visit, $account);
-        if ($worked) {
-            // only this account's count: logging into an own account between guesses at others' must not start them anew
-            if ($account !== '') {
-                $one->forgive($name);
+        if (self::locks($visit)) {
+            // a request that names several accounts does not say whose login worked
+            $forgiven = $worked === true && count($counts) === 2;
+            foreach ($counts as [$count, $name]) {
+                $worked === false || $count->takeBack($name, $forgiven && $count->what === self::ONE);
             }
+            $locked = $worked === false && max(array_map(static fn (array $one): int => $one[0]->remaining($one[1]), $counts)) > 0;
+        } elseif ($worked === true) {
+            // only this account's count: logging into an own account between guesses at others' must not start them anew
+            count($counts) === 2 && $counts[1][0]->forgive($counts[1][1]);
             return;
+        } else {
+            $locked = $worked === false && in_array(true, array_map(static fn (array $one): bool => $one[0]->strike($one[1]), $counts), true);
         }
-        $locked = $one->strike($name);
-        if ($all->strike($place) || $locked) {
+        if ($locked) {
             $visit->note(new Finding('brute-force', $visit->facts->path, $visit->blocks() ? 'login-locked' : 'would-lock-login'));
         }
     }
 
+    /** Counts this login before it is tried. The seconds until the next one may be, or 0. */
     private static function lockedFor(Visit $visit): int
     {
-        if ($visit->wiqa->options->loginLimit === 0 || !$visit->blocks() || $visit->spares('brute-force') || $visit->ip === null) {
+        if (!self::locks($visit)) {
             return 0;
         }
-        $account = Login::account($visit->facts);
-        if ($account === null) {
-            return 0;
+        $counts = self::logins($visit);
+        foreach ($counts as $i => [$count, $name]) {
+            $seconds = $count->attempt($name);
+            if ($seconds > 0) {
+                foreach (array_slice($counts, 0, $i) as [$before, $its]) {
+                    $before->takeBack($its, false);
+                }
+                return $seconds;
+            }
         }
-        [$one, $all] = self::counts($visit);
-        [$name, $place] = self::names($visit, $account);
-        return max($one->remaining($name), $all->remaining($place));
+        return 0;
     }
 
-    /** @return array{Counts, Counts} for one account, and for all from one address */
-    private static function counts(Visit $visit): array
+    private static function locks(Visit $visit): bool
+    {
+        return $visit->blocks() && !$visit->spares('brute-force');
+    }
+
+    /**
+     * What this login counts for: all of its address, and each account it names. Not the path: "/login", "/%6Cogin" and
+     * "/login.php/x" may all lead to the same page.
+     *
+     * @return list<array{Counts, string}>
+     */
+    private static function logins(Visit $visit): array
     {
         $options = $visit->wiqa->options;
-        return [
-            new Counts($visit->wiqa->store, 'login', $options->loginLimit, $options->loginMinutes),
-            new Counts($visit->wiqa->store, 'logins', $options->loginLimit * self::ALL_ACCOUNTS, $options->loginMinutes),
-        ];
-    }
-
-    /** @return array{string, string} */
-    private static function names(Visit $visit, string $account): array
-    {
-        $place = "$visit->ip {$visit->facts->path}";
-        return [$account === '' ? $place : "$place $account", $place];
+        $accounts = $options->loginLimit === 0 || $visit->ip === null ? null : Login::accounts($visit->facts);
+        if ($accounts === null) {
+            return [];
+        }
+        $all = new Counts($visit->wiqa->store, 'logins', $options->loginLimit * self::ALL_ACCOUNTS, $options->loginMinutes);
+        $one = new Counts($visit->wiqa->store, self::ONE, $options->loginLimit, $options->loginMinutes);
+        // what is only watched, on one path or in monitor mode, locks nobody out elsewhere
+        $from = (self::locks($visit) ? '' : 'watched ') . $visit->ip;
+        return [[$all, $from], ...array_map(static fn (string $account): array => [$one, "$from $account"], $accounts === [] ? [''] : $accounts)];
     }
 
     private static function checkOrigin(Visit $visit): void

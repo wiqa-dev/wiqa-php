@@ -48,6 +48,39 @@ switch ($path) {
         }
         echo $notes($_GET['q']);
         break;
+    case '/clean-go':
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Location: ' . $_GET['q']);
+        break;
+    case '/flushed-go':
+        ob_flush();
+        ob_end_flush();
+        header('Location: ' . $_GET['q']);
+        break;
+    case '/clean-caught':
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        try {
+            echo $notes($_GET['q']);
+        } catch (Throwable) {
+            echo 'sorry';
+        }
+        break;
+    case '/clean-late':
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        echo str_repeat('sent ', 10_000);
+        flush();
+        try {
+            echo $notes($_GET['q']);
+        } catch (Throwable) {
+            echo 'sorry';
+        }
+        break;
     case '/restart':
         echo 'thrown away';
         ob_clean();

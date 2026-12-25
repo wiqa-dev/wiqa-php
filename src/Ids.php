@@ -23,7 +23,9 @@ final class Ids
                     $ids->add(rawurldecode($part));
                 }
                 $ids->collect($facts->query, false, 0);
-                $ids->collect($facts->parsed(), false, 0);
+                foreach ($facts->bodies() as $body) {
+                    $ids->collect($body, false, 0);
+                }
             }
             return $ids;
         });

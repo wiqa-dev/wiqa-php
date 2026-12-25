@@ -43,7 +43,14 @@ final readonly class Question
             return false;
         }
         $native = $this->connection->getNativeConnection();
-        return $native instanceof \PDO ? $native->inTransaction() : pg_transaction_status($native) === PGSQL_TRANSACTION_INTRANS;
+        if ($native instanceof \PDO) {
+            return $native->inTransaction();
+        }
+        // DBAL leaves the end of its last answer unread, and until then the connection only says that it is busy
+        while (pg_transaction_status($native) === PGSQL_TRANSACTION_ACTIVE && pg_get_result($native) !== false) {
+            continue;
+        }
+        return pg_transaction_status($native) === PGSQL_TRANSACTION_INTRANS;
     }
 
     /**

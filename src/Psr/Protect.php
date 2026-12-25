@@ -91,7 +91,7 @@ final class Protect implements MiddlewareInterface
         );
     }
 
-    /** @return array{text?: string, pairs?: list<string>, overflow?: string, unread?: string} */
+    /** @return array{text?: string, pairs?: list<string>, overflow?: string, unread?: string, form?: array<mixed>} */
     private static function rest(ServerRequestInterface $request, string $type): array
     {
         $body = $request->getBody();

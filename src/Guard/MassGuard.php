@@ -56,7 +56,7 @@ final class MassGuard
         return $visit->derived('privileged', static function () use ($visit): array {
             $found = [];
             foreach ($visit->sent() as $facts) {
-                foreach ([$facts->parsed(), $facts->query] as $fields) {
+                foreach ([...$facts->bodies(), $facts->query] as $fields) {
                     self::collect($fields, 0, $found);
                 }
             }

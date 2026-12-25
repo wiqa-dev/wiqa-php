@@ -15,16 +15,29 @@ trait Guarded
     public function __construct(string $dsn, ?string $username = null, #[\SensitiveParameter] ?string $password = null, ?array $options = null)
     {
         parent::__construct($dsn, $username, $password, $options);
-        // PDO refuses this on a persistent connection, and an app's own class is not replaced
+        // PDO refuses this on a persistent connection, where each statement is given its class, and an app's own class is not replaced
         if (!$this->getAttribute(\PDO::ATTR_PERSISTENT) && !isset($options[\PDO::ATTR_STATEMENT_CLASS])) {
             $this->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [Statement::class, [new Link($this)]]);
         }
+    }
+
+    /**
+     * PDO's own (PHP 8.4) makes a connection without asking the constructor.
+     *
+     * @param array<int, mixed>|null $options
+     */
+    public static function connect(string $dsn, ?string $username = null, #[\SensitiveParameter] ?string $password = null, ?array $options = null): static
+    {
+        return new static($dsn, $username, $password, $options);
     }
 
     /** @param array<int, mixed> $options */
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         DatabaseGuard::statement($query, $this->driver());
+        if ($this->getAttribute(\PDO::ATTR_PERSISTENT)) {
+            $options += [\PDO::ATTR_STATEMENT_CLASS => [Statement::class, [new Link($this)]]];
+        }
         return parent::prepare($query, $options);
     }
 

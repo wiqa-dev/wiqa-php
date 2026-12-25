@@ -131,7 +131,7 @@ final class HostGuard
         return $visit->derived('typed', static function () use ($visit): array {
             $texts = [];
             foreach ($visit->sent() as $facts) {
-                $typed = Inputs::of(new Facts(path: $facts->path, query: $facts->query, body: $facts->body, target: $facts->target, text: $facts->text, pairs: $facts->pairs));
+                $typed = Inputs::of(new Facts(path: $facts->path, query: $facts->query, body: $facts->body, target: $facts->target, text: $facts->text, pairs: $facts->pairs, form: $facts->form));
                 array_push($texts, ...$typed->strings(), ...$typed->plain());
             }
             return $texts;

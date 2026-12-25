@@ -17,20 +17,46 @@ final class PathGuard
     private const KIND = 'path-traversal';
     /** \\?\C:\... and //./C:/... name the same file as C:\... */
     private const LONG_PREFIX = '~^[\\\\/]{2}[?.][\\\\/]~';
+    /** What PHP opens besides files. http and ftp lead to a host, which HostGuard judges. */
+    private const WRAPPED = '~^\s*(php|phar|data|zip|zlib|compress\.\w+|glob|expect|rar|ogg|ssh2(?:\.\w+)?|file):~i';
     private const ROOTED = '~^[\\\\/]|^[A-Za-z]:[\\\\/]~';
 
     public static function check(string ...$paths): void
     {
         Visit::judge('file', static function (Visit $visit) use ($paths): void {
             $suspects = $visit->derived('path', static fn (array $texts): array => Path::suspects($texts));
-            foreach ($suspects === [] ? [] : $paths as $path) {
-                $path = str_starts_with($path, 'file://') ? substr($path, strlen('file://')) : $path;
+            foreach ($paths as $path) {
+                if (self::isWrapped($visit, $path)) {
+                    $visit->handle(new Finding(self::KIND, 'file', 'stream-wrapper'));
+                }
+                if ($suspects === []) {
+                    continue;
+                }
+                $path = (string) preg_replace('~^file://~i', '', $path);
                 $finding = Path::check($path, $suspects) ?? self::joined($path, $suspects) ?? self::chosen($path, $suspects);
                 if ($finding !== null) {
                     $visit->handle($finding);
                 }
             }
         });
+    }
+
+    /** Did the visitor choose how the path is opened: php://filter/resource=/etc/passwd, file:///etc/passwd, data:,<?php ... */
+    private static function isWrapped(Visit $visit, string $path): bool
+    {
+        if (preg_match(self::WRAPPED, $path, $found) !== 1) {
+            return false;
+        }
+        $chosen = $visit->derived('wrappers', static function (array $texts): array {
+            $names = [];
+            foreach ($texts as $text) {
+                if (preg_match(self::WRAPPED, $text, $found) === 1) {
+                    $names[strtolower($found[1])] = true;
+                }
+            }
+            return $names;
+        });
+        return isset($chosen[strtolower($found[1])]);
     }
 
     /**

@@ -82,4 +82,64 @@ final class GuardedFiles extends Filesystem
         PathGuard::check((string) $directory);
         return parent::deleteDirectory($directory, $preserve);
     }
+
+    public function files($directory, $hidden = false, ...$more)
+    {
+        PathGuard::check((string) $directory);
+        return parent::files($directory, $hidden, ...$more);
+    }
+
+    public function allFiles($directory, $hidden = false, ...$more)
+    {
+        PathGuard::check((string) $directory);
+        return parent::allFiles($directory, $hidden, ...$more);
+    }
+
+    public function directories($directory, ...$more)
+    {
+        PathGuard::check((string) $directory);
+        return parent::directories($directory, ...$more);
+    }
+
+    public function glob($pattern, $flags = 0)
+    {
+        PathGuard::check((string) $pattern);
+        return parent::glob($pattern, $flags);
+    }
+
+    public function hash($path, $algorithm = 'md5')
+    {
+        PathGuard::check((string) $path);
+        return parent::hash($path, $algorithm);
+    }
+
+    public function link($target, $link)
+    {
+        PathGuard::check((string) $target, (string) $link);
+        return parent::link($target, $link);
+    }
+
+    public function makeDirectory($path, $mode = 0755, $recursive = false, $force = false)
+    {
+        PathGuard::check((string) $path);
+        return parent::makeDirectory($path, $mode, $recursive, $force);
+    }
+
+    public function moveDirectory($from, $to, $overwrite = false)
+    {
+        PathGuard::check((string) $from, (string) $to);
+        return parent::moveDirectory($from, $to, $overwrite);
+    }
+
+    public function copyDirectory($directory, $destination, $options = null)
+    {
+        PathGuard::check((string) $directory, (string) $destination);
+        return parent::copyDirectory($directory, $destination, $options);
+    }
+
+    public function cleanDirectory($directory)
+    {
+        PathGuard::check((string) $directory);
+        return parent::cleanDirectory($directory);
+    }
 }

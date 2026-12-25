@@ -7,6 +7,7 @@ namespace Wiqa\Tests;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Wiqa\Answer;
+use Wiqa\Door\Door;
 use Wiqa\Facts;
 use Wiqa\Reply\Reply;
 use Wiqa\SentFile;
@@ -176,6 +177,61 @@ final class DoorTest extends TestCase
         }
         self::assertSame('login_locked_by_wiqa', $try('d@x', 200));
         self::assertSame('', self::kind($this->send(new Facts('GET', '/login', peer: '203.0.113.9'), $options)));
+    }
+
+    public function testGuessingPasswordsUnderOtherNames(): void
+    {
+        $options = ['loginLimit' => 2];
+        $try = fn (string $path, array $body, string $ip): string => self::kind($this->send(new Facts('POST', $path, body: $body, peer: $ip), $options, new Reply(401)));
+        foreach (['/login', '/%6Cogin', '/login///', '/login.php/x'] as $i => $path) {
+            self::assertSame($i < 2 ? '' : 'login_locked_by_wiqa', $try($path, ['email' => 'a@x', 'password' => 'x'], '203.0.113.1'));
+        }
+        foreach (range(0, 3) as $i) {
+            self::assertSame($i < 2 ? '' : 'login_locked_by_wiqa', $try('/login', ['username' => "junk$i", 'email' => 'a@x', 'password' => 'x'], '203.0.113.2'));
+            $many = array_map(static fn (int $j): array => ['email' => "junk$i-$j"], range(1, 20));
+            self::assertSame($i < 2 ? '' : 'login_locked_by_wiqa', $try('/login', ['a' => $many, 'email' => 'a@x', 'password' => 'x'], '203.0.113.3'));
+        }
+    }
+
+    public function testManyGuessesAtOnce(): void
+    {
+        $wiqa = new Wiqa(['mode' => 'block', 'stateDir' => $this->dir, 'loginLimit' => 5], static fn (string $line): bool => true);
+        $open = static function (string $who) use ($wiqa): Visit {
+            $visit = new Visit($wiqa, new Facts('POST', '/login', body: ['email' => $who, 'password' => 'x'], peer: '203.0.113.9'));
+            Door::open($visit);
+            return $visit;
+        };
+        $asked = array_filter(array_map(static fn (int $i): Visit => $open('a@x'), range(1, 50)), static fn (Visit $visit): bool => $visit->answer === null);
+        self::assertCount(5, $asked);
+        foreach ($asked as $visit) {
+            Door::countLogin($visit, true);
+        }
+        self::assertNull($open('a@x')->answer, 'logins that worked lock nobody');
+    }
+
+    /** @return iterable<string, array{Facts, string}> */
+    public static function mislabelled(): iterable
+    {
+        foreach (['application/x-www-form-urlencoded', 'application/x-www-form-urlencoded json', 'application/x-www-form-urlencoded, application/json', 'text/plain'] as $type) {
+            foreach (['nosql-operator' => '{"email":"a@b.c","password":{"$ne":null}}', 'xss' => '{"comment":"<script>alert(1)</script>"}'] as $kind => $json) {
+                parse_str(str_starts_with($type, 'text') ? '' : $json, $parsed);
+                $stream = fopen('php://memory', 'w+b');
+                fwrite($stream, $json);
+                rewind($stream);
+                yield "$kind as $type" => [new Facts(...Facts::rest($parsed, $type, $stream), method: 'POST', body: $parsed), $kind];
+            }
+        }
+        $stream = fopen('php://memory', 'w+b');
+        fwrite($stream, 'password[$ne]=1');
+        rewind($stream);
+        yield 'a form sent with PUT' => [new Facts(...Facts::rest([], 'application/x-www-form-urlencoded', $stream), method: 'PUT', body: []), 'nosql-operator'];
+    }
+
+    #[DataProvider('mislabelled')]
+    public function testABodyThatIsNotWhatItsTypeSays(Facts $facts, string $kind): void
+    {
+        self::assertSame($kind, self::kind($this->send($facts)));
+        self::assertNotSame([], $facts->bodies());
     }
 
     /** @return iterable<string, array{string, string, bool}> */
