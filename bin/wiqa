@@ -1,0 +1,15 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// "wiqa report FILE": in an app this file is vendor/wiqa/wiqa/bin/wiqa, and Composer says where its autoloader is
+$autoloaders = [$GLOBALS['_composer_autoload_path'] ?? '', dirname(__DIR__, 3) . '/autoload.php', dirname(__DIR__) . '/vendor/autoload.php'];
+foreach ($autoloaders as $file) {
+    if ($file !== '' && is_file($file)) {
+        require $file;
+        break;
+    }
+}
+
+exit(Wiqa\Report\Command::run(array_slice($argv, 1)));

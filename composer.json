@@ -39,6 +39,9 @@
         "psr/http-server-middleware": "For Slim and other PSR-15 apps: Wiqa\\Psr\\Protect",
         "symfony/framework-bundle": "6.4 or newer: add Wiqa\\Symfony\\WiqaBundle"
     },
+    "bin": [
+        "bin/wiqa"
+    ],
     "autoload": {
         "psr-4": {
             "Wiqa\\": "src/"
