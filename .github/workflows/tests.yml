@@ -15,8 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { php: "8.2", testbench: "^10.0", symfony: "^6.4", dbal: "^3.8" }   # Laravel 12
-          - { php: "8.2", testbench: "^10.0", symfony: "^7.4", dbal: "^4.0" }
+          - { php: "8.2", testbench: "", symfony: "^6.4", dbal: "^3.8" }        # no Laravel goes with Symfony 6.4
+          - { php: "8.2", testbench: "^9.0", symfony: "^7.0", dbal: "^4.0" }    # Laravel 11
+          - { php: "8.2", testbench: "^10.0", symfony: "^7.4", dbal: "^4.0" }   # Laravel 12
           - { php: "8.3", testbench: "^11.0", symfony: "^7.4", dbal: "^4.0" }   # Laravel 13
           - { php: "8.4", testbench: "^11.0", symfony: "^8.0", dbal: "^4.0" }
           - { php: "8.5", testbench: "^11.0", symfony: "^8.0", dbal: "^4.0" }
@@ -28,8 +29,14 @@ jobs:
           extensions: curl, intl, pdo_sqlite
           coverage: none
       - run: >
-          composer require --dev --no-update "orchestra/testbench:${{ matrix.testbench }}" "doctrine/dbal:${{ matrix.dbal }}"
+          composer require --dev --no-update "doctrine/dbal:${{ matrix.dbal }}"
           "symfony/framework-bundle:${{ matrix.symfony }}" "symfony/http-client:${{ matrix.symfony }}" "symfony/twig-bundle:${{ matrix.symfony }}"
+      - if: matrix.testbench != ''
+        run: composer require --dev --no-update "orchestra/testbench:${{ matrix.testbench }}"
+      - if: matrix.testbench == ''
+        run: composer remove --dev --no-update orchestra/testbench && rm -r tests/Laravel
+      - if: matrix.testbench == '^9.0'
+        run: composer config audit.block-insecure false   # Laravel 11 gets no more security fixes, and apps still run on it
       - run: composer update --no-interaction --no-progress
       - run: vendor/bin/phpunit
 
