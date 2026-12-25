@@ -242,7 +242,7 @@ SQL is read by the rules of the server it goes to: MySQL and MariaDB, PostgreSQL
 - one shop on Laravel 13 with 24 attacks and 164 ordinary visits, on SQLite, MySQL and PostgreSQL: each attack works without Wiqa, none works in block mode, and every ordinary answer is the same with and without it;
 - small apps asked over HTTP without Wiqa, in monitor and in block mode: PHP without a framework, Slim 4, Symfony 6.4, 7.4 and 8.2, with Doctrine DBAL 3 and 4. The one without a framework and Symfony also on MySQL and PostgreSQL through `pdo` and, in Symfony, `mysqli` and `pgsql`;
 - the package installed in an empty Laravel app (`tests/smoke/laravel.sh`);
-- the rules compared with the Wiqa engine on 400,000 random statements and 50,000 cases for each other check, and with what it says an app may make of a text (spaces taken out, one line or word of it, decoded again): in 50,000 random texts, no form that is an attack was missing;
+- the rules compared with the Wiqa engine on 400,000 random statements and 50,000 cases for each other check, and with what it says an app may make of a text (spaces taken out, one line or word of it, decoded again): 280 of 600,604 forms of random texts are not looked for here, and those we read are broken pieces that do nothing;
 - 84,313 Arabic texts, each in 6 statements built by hand: none refused.
 
 An ordinary form request with 7 statements took about 0.65 ms more in block mode, on a desktop computer. A text of 200,000 characters took 0.1 s, a request with 20,000 values 0.8 s, 1 MB of HTML up to 1.4 s.
