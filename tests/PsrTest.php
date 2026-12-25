@@ -77,6 +77,13 @@ final class PsrTest extends TestCase
         self::assertNotSame(403, $this->send($request, $app, 'monitor')->getStatusCode());
     }
 
+    public function testWhatAWorkerDoesAfterwardsIsItsOwn(): void
+    {
+        $this->send((new ServerRequest('GET', '/'))->withQueryParams(['host' => '127.0.0.1']));
+        self::assertNull(Visit::current());
+        self::assertSame('http://127.0.0.1:6379/job', Wiqa::url('http://127.0.0.1:6379/job'));
+    }
+
     public function testTheAppStillReadsWhatWasSent(): void
     {
         $file = new UploadedFile(Stream::create('hello'), 5, UPLOAD_ERR_OK, 'x.txt', 'text/plain');

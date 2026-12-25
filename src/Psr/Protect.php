@@ -16,6 +16,7 @@ use Wiqa\Blocked;
 use Wiqa\Facts;
 use Wiqa\Reply\Reply;
 use Wiqa\SentFile;
+use Wiqa\Visit;
 use Wiqa\Wiqa;
 
 /** PSR-15 middleware, for Slim, Mezzio and others. It has to be the outermost one: in Slim that is the one added last. */
@@ -49,7 +50,14 @@ final class Protect implements MiddlewareInterface
         } finally {
             $visit->leave();
         }
-        return $answer === null ? $response : $this->response($answer);
+        if ($answer !== null) {
+            $response = $this->response($answer);
+        }
+        // in a worker that lives on, what it does next is no part of this request, unless the body is still to be made
+        if (PHP_SAPI === 'cli' && $response->getBody()->isSeekable() && Visit::running() === null) {
+            Visit::end();
+        }
+        return $response;
     }
 
     /** With a body that can be read here and by the app after it. */

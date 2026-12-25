@@ -49,7 +49,7 @@ final class SqlGuard
             if ($finding !== null && !$visit->handle($finding)) {
                 return;
             }
-            $stored = self::worth($visit->storedTexts($judged ?? 0, strlen($sql)));
+            $stored = self::worth($visit->notSent($visit->stored->within($sql, $judged ?? 0)));
             $second = $stored === [] ? null : Sql::check($sql, $stored, $dialect, true);
             if ($second !== null) {
                 $visit->handle(new Finding('second-order-injection', $second->location, $second->kind));

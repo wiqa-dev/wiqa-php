@@ -16,6 +16,9 @@ final class ReadBack
     private const MOST_BYTES = 8_000_000;
     private const SHORTEST = 3;
     private const MOST_DEPTH = 3;
+    /** What looking for one text costs besides reading the statement, and what asking the index costs for each byte of it. */
+    private const SEARCH = 500;
+    private const INDEX = 750;
     private const SIGNS = '\'"`;|&$<>#';
     private const WORDS = '~--|/\*|\(\s*select\b|\bunion\b~i';
 
@@ -24,6 +27,7 @@ final class ReadBack
     /** @var array<string, true> */
     private array $known = [];
     private int $bytes = 0;
+    private ?Places $places = null;
 
     /** @param mixed $rows a value, a row in any form a driver gives it, or many */
     public function add(mixed $rows, int $depth = 0): void
@@ -45,19 +49,35 @@ final class ReadBack
     }
 
     /**
-     * @param int $from leave out so many: they were judged before
      * @param int $longest longer ones cannot be in what is judged
      * @return list<string>
      */
-    public function texts(int $from, int $longest): array
+    public function texts(int $longest): array
     {
-        $found = [];
-        for ($i = $from, $n = count($this->texts); $i < $n; $i++) {
-            if (strlen($this->texts[$i]) <= $longest) {
-                $found[] = $this->texts[$i];
-            }
+        return array_values(array_filter($this->texts, static fn (string $text): bool => strlen($text) <= $longest));
+    }
+
+    /**
+     * Those that stand in a statement, in any case of letters. An app may read thousands of rows and ask one thing about each.
+     *
+     * @param int $from leave out so many: they were judged before
+     * @return list<string>
+     */
+    public function within(string $sql, int $from): array
+    {
+        $new = count($this->texts) - $from;
+        if ($new <= 0) {
+            return [];
         }
-        return $found;
+        $sql = strtolower($sql);
+        if ($new * (self::SEARCH + strlen($sql)) <= self::INDEX * strlen($sql)) {
+            return array_values(array_filter(array_slice($this->texts, $from), static fn (string $text): bool => str_contains($sql, strtolower($text))));
+        }
+        $this->places ??= new Places();
+        for ($i = $this->places->count(), $n = count($this->texts); $i < $n; $i++) {
+            $this->places->add(strtolower($this->texts[$i]));
+        }
+        return array_map(fn (int $i): string => $this->texts[$i], $this->places->within($sql, $from));
     }
 
     private function keep(string $text): void

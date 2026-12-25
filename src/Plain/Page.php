@@ -12,12 +12,18 @@ use Wiqa\SentFile;
 use Wiqa\Visit;
 use Wiqa\Wiqa;
 
-/** A request that PHP itself answers. The page is held back until it ends, or until it is long, so that an answer can take its place. */
+/**
+ * A request that PHP itself answers. In block mode the page is held back until it ends, or until it is long, so that an answer can
+ * take its place. In monitor mode nothing is held and nothing is sent: only what went out is looked at in the end.
+ */
 final class Page
 {
     /** From so much on a page is sent while it is made. */
     private const MOST_HELD = 1_000_000;
+    /** Answers that are to arrive while they are made. */
+    private const LIVE = '~^(?:content-type:\s*text/event-stream|content-disposition:\s*attachment|x-accel-buffering:\s*no)~i';
 
+    private string $held = '';
     private bool $sent = false;
     /** Did the app throw away what was held back, and the holding with it? */
     private bool $removed = false;
@@ -42,10 +48,13 @@ final class Page
             exit;
         }
         $page = new self($wiqa, $visit);
-        ob_start($page->show(...), self::MOST_HELD);
-        header_register_callback($page->sendHeaders(...));
         // registered while the others run, this one comes after those of the app
         register_shutdown_function(static fn () => register_shutdown_function($page->end(...)));
+        if (!$visit->blocks()) {
+            return;
+        }
+        ob_start($page->show(...), 1); // each piece is handed over at once
+        header_register_callback($page->sendHeaders(...));
         $before = set_exception_handler(null);
         set_exception_handler(static function (\Throwable $error) use ($page, $before): void {
             if ($error instanceof Blocked) {
@@ -64,16 +73,23 @@ final class Page
     {
         if (($phase & PHP_OUTPUT_HANDLER_CLEAN) !== 0) {
             $this->removed = ($phase & PHP_OUTPUT_HANDLER_FINAL) !== 0;
+            $this->held = '';
             return '';
-        }
-        if ($part === '' && !$this->ended && !headers_sent()) {
-            $this->removed = ($phase & PHP_OUTPUT_HANDLER_FINAL) !== 0;
-            return ''; // nothing goes out yet, and the app may still set headers
         }
         if ($this->sent) {
             return $this->visit->blocked() === null ? $part : '';
         }
-        $this->sent = true;
+        $first = $this->held === '';
+        $this->held .= $part;
+        if ($this->held === '' && !$this->ended) {
+            $this->removed = ($phase & PHP_OUTPUT_HANDLER_FINAL) !== 0;
+            return ''; // nothing goes out yet, and the app may still set headers
+        }
+        if (($phase & (PHP_OUTPUT_HANDLER_FINAL | PHP_OUTPUT_HANDLER_FLUSH)) === 0 && strlen($this->held) < self::MOST_HELD
+            && !($first && preg_grep(self::LIVE, headers_list()) !== [])) {
+            return '';
+        }
+        [$part, $this->held, $this->sent] = [$this->held, '', true];
         try {
             $answer = $this->wiqa->finish($this->visit, new Reply((int) http_response_code(), self::headers(), static fn (): string => $part));
         } catch (\Throwable) {
@@ -87,7 +103,9 @@ final class Page
     private function end(): void
     {
         $this->ended = true;
-        if ($this->removed && !headers_sent()) {
+        if (!$this->visit->blocks()) {
+            $this->wiqa->finish($this->visit, new Reply((int) http_response_code(), self::headers(), null));
+        } elseif ($this->removed && !headers_sent()) {
             echo $this->sendHeaders();
         }
     }

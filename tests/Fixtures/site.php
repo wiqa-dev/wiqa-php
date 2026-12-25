@@ -24,6 +24,7 @@ if ($path === '/own-handler') {
         echo 'handled ', $error->getMessage();
     });
 }
+ini_set('memory_limit', '64M');
 Wiqa::protect(['mode' => getenv('WIQA_MODE'), 'stateDir' => getenv('WIQA_STATE'), 'banAfter' => 0], static fn (string $line): bool => true);
 $notes = static function (string $note): string {
     $pdo = new Pdo('sqlite::memory:');
@@ -82,6 +83,7 @@ switch ($path) {
         }
         break;
     case '/restart':
+        ob_get_level() > 0 || ob_start(); // nothing is held in monitor mode
         echo 'thrown away';
         ob_clean();
         echo 'kept';
@@ -94,6 +96,25 @@ switch ($path) {
     case '/own-handler':
     case '/throw':
         throw new RuntimeException('my own error');
+    case '/download':
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="big.zip"');
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        readfile($_GET['q']);
+        break;
+    case '/readfile':
+        readfile($_GET['q']);
+        break;
+    case '/live':
+        header('Content-Type: text/event-stream');
+        for ($i = 0; $i < 2; $i++) {
+            echo "data: $i\n\n";
+            flush();
+            usleep(600_000);
+        }
+        break;
     case '/long':
         for ($i = 0; $i < 300; $i++) {
             echo str_repeat('x', 10_000);

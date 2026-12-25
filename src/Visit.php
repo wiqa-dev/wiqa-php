@@ -199,15 +199,16 @@ final class Visit
     /**
      * What was read back from the database, without what the user sent in this request too: that is judged as theirs.
      *
+     * @param list<string> $texts from $this->stored
      * @return list<string>
      */
-    public function storedTexts(int $from, int $longest): array
+    public function notSent(array $texts): array
     {
-        if ($this->stored->count() <= $from) {
+        if ($texts === []) {
             return [];
         }
         $own = $this->derived('own', static fn (array $texts): array => array_fill_keys($texts, true));
-        return array_values(array_filter($this->stored->texts($from, $longest), static fn (string $text): bool => !isset($own[trim($text)])));
+        return array_values(array_filter($texts, static fn (string $text): bool => !isset($own[trim($text)])));
     }
 
     /** Runs what Wiqa itself asks the app's database: nobody judges that, and its answer is nothing the app read. */

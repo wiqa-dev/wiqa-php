@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Wiqa\Symfony;
 
 use Symfony\Component\HttpClient\AsyncDecoratorTrait;
+use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\Response\AsyncContext;
 use Symfony\Component\HttpClient\Response\AsyncResponse;
 use Symfony\Contracts\HttpClient\ChunkInterface;
@@ -20,18 +21,23 @@ use Wiqa\Visit;
  */
 final class GuardedClient implements HttpClientInterface, ResetInterface
 {
-    use AsyncDecoratorTrait;
+    use AsyncDecoratorTrait {
+        withOptions as private with;
+    }
 
     public const MOST_REDIRECTS = 20;
     private const ABOUT_BODY = ['content-type', 'content-length', 'transfer-encoding'];
     private const SECRET = ['authorization', 'cookie', 'host'];
-
-    private const TOGETHER = ['query', 'resolve', 'extra'];
     private const SIGNED = ['auth_basic', 'auth_bearer', 'auth_ntlm'];
+    /** Where a request leads depends on these, wherever they were given. */
+    private const LEADING = ['base_uri', 'resolve', 'auth_basic', 'auth_bearer', 'auth_ntlm'];
+    private const PIECE = 16_372;
+    /** So much of a body that is made while it is sent is kept, to send it again. */
+    private const MOST_KEPT = 8_000_000;
 
     private int $redirects;
-    /** @var array<string, mixed> kept here and not in the client below, which would send them to every site it is led to */
-    private array $defaults = [];
+    /** @var array<string, mixed> what the client below was given before and does not tell */
+    private array $known = [];
 
     public function __construct(HttpClientInterface $client, int $redirects = self::MOST_REDIRECTS)
     {
@@ -42,35 +48,43 @@ final class GuardedClient implements HttpClientInterface, ResetInterface
     /** @param array<string, mixed> $options */
     public function withOptions(array $options): static
     {
-        $this->client->withOptions($options); // says what is wrong with them
-        $clone = clone $this;
-        $clone->defaults = $this->merged($options);
+        $clone = $this->with($options);
+        $clone->redirects = $options['max_redirects'] ?? $this->redirects;
+        $given = array_intersect_key($options, array_flip(self::LEADING));
+        $clone->known = ['resolve' => ($given['resolve'] ?? []) + ($this->known['resolve'] ?? [])] + $given + $this->known;
         return $clone;
     }
 
     /** @param array<string, mixed> $options */
     public function request(string $method, string $url, array $options = []): ResponseInterface
     {
-        $options = $this->merged($options);
-        $target = self::target($url, $options['base_uri'] ?? null);
-        $place = Visit::current() === null ? null : HostGuard::checkUrl($target, false, self::fixed($target, $options));
+        $known = ['resolve' => ($options['resolve'] ?? []) + ($this->known['resolve'] ?? [])] + $options + $this->known;
+        $target = self::target($url, $known['base_uri'] ?? null);
+        $place = Visit::current() === null ? null : HostGuard::checkUrl($target, false, self::fixed($target, $known));
         if ($place === null) {
             return new AsyncResponse($this->client, $method, $url, $options);
         }
         $most = $options['max_redirects'] ?? $this->redirects;
         $options = ['max_redirects' => 0] + self::pinned($place, $options);
-        return new AsyncResponse($this->client, $method, $url, $options, self::follow($method, $target, $options, $most));
+        [$options, $again] = self::repeatable($options);
+        return new AsyncResponse($this->client, $method, $url, $options, self::follow($method, $target, $options, $known, $again, $most));
     }
 
     /**
      * @param array<string, mixed> $options
+     * @param array<string, mixed> $known the same with those given before
+     * @param \Closure(): mixed $again gives the body once more
      * @return \Closure(ChunkInterface, AsyncContext): \Generator
      */
-    private static function follow(string $method, string $from, array $options, int $most): \Closure
+    private static function follow(string $method, string $from, array $options, array $known, \Closure $again, int $most): \Closure
     {
         unset($options['base_uri'], $options['query']); // where a site sends the app is a whole address
+        $user = parse_url($from, PHP_URL_USER);
+        if (is_string($user) && array_filter(array_intersect_key($known, array_flip(self::SIGNED))) === []) {
+            $options['auth_basic'] = rawurldecode($user) . ':' . rawurldecode((string) parse_url($from, PHP_URL_PASS));
+        }
         $count = 0;
-        return static function (ChunkInterface $chunk, AsyncContext $context) use (&$method, $from, &$options, &$count, $most): \Generator {
+        return static function (ChunkInterface $chunk, AsyncContext $context) use (&$method, $from, &$options, $known, $again, &$count, $most): \Generator {
             if ($chunk->getError() !== null || $chunk->isTimeout() || !$chunk->isFirst()) {
                 yield $chunk;
                 return;
@@ -82,14 +96,17 @@ final class GuardedClient implements HttpClientInterface, ResetInterface
                 yield $chunk;
                 return;
             }
-            $place = HostGuard::checkUrl($to, true, self::fixed($to, $options));
+            $place = HostGuard::checkUrl($to, true, self::fixed($to, $known));
             if ($status === 303 || ($method === 'POST' && $status < 303)) {
                 $method = $method === 'HEAD' ? 'HEAD' : 'GET';
-                unset($options['body'], $options['json']);
-                $options['headers'] = self::without(self::ABOUT_BODY, $options['headers'] ?? []);
+                $options = ['body' => '', 'json' => null] + $options;
+                $options['headers'] = array_fill_keys(self::ABOUT_BODY, []) + self::without(self::ABOUT_BODY, $options['headers'] ?? []);
+            } elseif (isset($options['body']) && $options['body'] !== '') {
+                $options['body'] = $again();
             }
             if (self::origin($to) !== self::origin($from)) {
-                $options = array_diff_key($options, array_flip(self::SIGNED));
+                // null and [] stand against those the client below was given before
+                $options = array_fill_keys(array_keys(array_intersect_key($options + $known, array_flip(self::SIGNED))), null) + $options;
                 $options['headers'] = ['Authorization' => [], 'Cookie' => []] + self::without(self::SECRET, $options['headers'] ?? []);
             }
             $context->setInfo('redirect_count', ++$count);
@@ -98,28 +115,44 @@ final class GuardedClient implements HttpClientInterface, ResetInterface
     }
 
     /**
+     * A body that is read only once, in a form that can be sent again: some redirects ask for the same request elsewhere.
+     *
      * @param array<string, mixed> $options
-     * @return array<string, mixed>
+     * @return array{array<string, mixed>, \Closure(): mixed}
      */
-    private function merged(array $options): array
+    private static function repeatable(array $options): array
     {
-        $defaults = $this->defaults;
-        if (array_intersect_key($options, array_flip(self::SIGNED)) !== []) {
-            $defaults = array_diff_key($defaults, array_flip(self::SIGNED));
+        $body = $options['body'] ?? null;
+        $lost = static fn (): never => throw new TransportException('The body cannot be sent again to where the site redirects.');
+        if (is_resource($body)) {
+            $place = stream_get_meta_data($body)['seekable'] ? ftell($body) : false;
+            return [$options, static fn (): mixed => $place !== false && fseek($body, $place) === 0 ? $body : $lost()];
         }
-        foreach (self::TOGETHER as $name) {
-            if (isset($options[$name], $defaults[$name])) {
-                $options[$name] += $defaults[$name];
+        if (!$body instanceof \Closure && !$body instanceof \Traversable) {
+            return [$options, static fn (): mixed => $body];
+        }
+        $kept = '';
+        $options['body'] = (static function () use ($body, &$kept): \Generator {
+            foreach (self::pieces($body) as $piece) {
+                $kept = $kept === null || strlen($kept) + strlen($piece) > self::MOST_KEPT ? null : $kept . $piece;
+                yield $piece;
             }
-        }
-        if (isset($options['headers'], $defaults['headers'])) {
-            $given = [];
-            foreach ($options['headers'] as $name => $value) {
-                $given[] = strtolower(trim(is_int($name) ? explode(':', (string) $value, 2)[0] : $name));
+        })();
+        return [$options, static function () use (&$kept, $options, $lost): string {
+            return $kept === null || $options['body']->valid() ? $lost() : $kept;
+        }];
+    }
+
+    /** @return iterable<string> */
+    private static function pieces(\Closure|\Traversable $body): iterable
+    {
+        if ($body instanceof \Closure && !(new \ReflectionFunction($body))->isGenerator()) {
+            while (($piece = $body(self::PIECE)) !== '') {
+                yield $piece;
             }
-            $options['headers'] = array_merge(self::without($given, $defaults['headers']), [...$options['headers']]);
+            return;
         }
-        return $options + $defaults;
+        yield from $body instanceof \Closure ? $body(self::PIECE) : $body;
     }
 
     private static function target(string $url, mixed $base): string

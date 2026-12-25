@@ -65,6 +65,28 @@ final class PdoTest extends TestCase
         self::assertTrue($prepared->execute([2]), 'outside a request nothing is judged');
     }
 
+    public function testAQueryForEachOfThousandsOfRows(): void
+    {
+        $pdo = new Pdo('sqlite::memory:');
+        $pdo->exec('create table items (id integer primary key, name text)');
+        $pdo->beginTransaction();
+        $add = $pdo->prepare('insert into items (name) values (?)');
+        foreach (range(1, 4_000) as $i) {
+            $add->execute(["Men's shirt no. $i"]);
+        }
+        $add->execute(["x' or 1=1 -- "]);
+        $pdo->commit();
+        $start = hrtime(true);
+        $last = self::during([], static function () use ($pdo): mixed {
+            foreach ($pdo->query('select * from items')->fetchAll() as $row) {
+                $pdo->query("select name from items where id = {$row['id']}")->fetch();
+            }
+            return $pdo->query("select count(*) from items where name = '" . strtoupper($row['name']) . "'")->fetchColumn();
+        });
+        self::assertSame('blocked', $last, 'found among all the others');
+        self::assertLessThan(4, (hrtime(true) - $start) / 1e9);
+    }
+
     /** @return iterable<string, array{string, string, string}> sent, opened, what becomes of it */
     public static function paths(): iterable
     {

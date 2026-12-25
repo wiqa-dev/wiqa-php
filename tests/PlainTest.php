@@ -86,6 +86,38 @@ final class PlainTest extends TestCase
         self::assertSame('handled my own error', $server->ask('/own-handler')[1]);
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function downloads(): iterable
+    {
+        yield 'as it is, in monitor mode' => ['monitor', '/readfile'];
+        yield 'without buffers, in monitor mode' => ['monitor', '/download'];
+        yield 'without buffers, in block mode' => ['block', '/download'];
+    }
+
+    #[DataProvider('downloads')]
+    public function testAFileLargerThanTheMemory(string $mode, string $path): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'wiqa');
+        $handle = fopen($file, 'r+b');
+        ftruncate($handle, 80_000_000);
+        fclose($handle);
+        try {
+            self::assertSame(80_000_000, strlen(self::$servers[$mode]->ask("$path?q=" . rawurlencode($file))[1]));
+        } finally {
+            unlink($file);
+        }
+    }
+
+    #[DataProvider('modes')]
+    public function testAnAnswerThatArrivesWhileItIsMade(string $mode): void
+    {
+        $stream = fopen('http://127.0.0.1:' . self::$servers[$mode]->port . '/live', 'rb');
+        $first = fgets($stream);
+        $at = microtime(true);
+        self::assertSame(["data: 0\n", "\ndata: 1\n\n"], [$first, stream_get_contents($stream)]);
+        self::assertGreaterThan(0.5, microtime(true) - $at);
+    }
+
     public function testAnErrorOfThePageStaysPhpsOwn(): void
     {
         self::assertStringContainsString('Uncaught RuntimeException: my own error', self::$servers['monitor']->ask('/throw')[1]);

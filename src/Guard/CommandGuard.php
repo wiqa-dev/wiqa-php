@@ -37,7 +37,7 @@ final class CommandGuard
         if ($finding !== null && !$visit->handle($finding)) {
             return;
         }
-        $stored = Shell::check($line, $visit->storedTexts(0, strlen($line)), $windows);
+        $stored = Shell::check($line, $visit->notSent($visit->stored->texts(strlen($line))), $windows);
         if ($stored !== null) {
             $visit->handle(new Finding('second-order-injection', $stored->location, $stored->kind));
         }

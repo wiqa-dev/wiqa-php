@@ -6,7 +6,10 @@ namespace Wiqa\Tests\Symfony;
 
 use Doctrine\DBAL\Configuration;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Driver;
+use Doctrine\DBAL\Driver\PDO\SQLite\Driver as SQLite;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\ParameterType;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Wiqa\Blocked;
@@ -79,6 +82,13 @@ final class DoctrineTest extends TestCase
         self::assertContains('TOP', $this->visit('monitor', $q, $app));
         $this->expectException(Blocked::class);
         $this->visit('block', $q, $app);
+    }
+
+    public function testBindingSaysWhatTheDriverSays(): void
+    {
+        $driver = new SQLite();
+        $bound = static fn (Driver $driver): mixed => $driver->connect(['memory' => true])->prepare('select ?')->bindValue(1, '5', ParameterType::STRING);
+        self::assertSame($bound($driver), $bound((new Middleware())->wrap($driver)));
     }
 
     public function testOrdinaryQueries(): void

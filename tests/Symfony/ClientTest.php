@@ -106,6 +106,39 @@ final class ClientTest extends TestCase
     }
 
     #[DataProvider('clients')]
+    public function testABodyThatIsReadWhileItIsSent(HttpClientInterface $client): void
+    {
+        $url = self::to('http://site.example:' . self::$server->port . '/sent', 307);
+        $file = fopen('php://temp', 'w+b');
+        fwrite($file, 'skipped, sent');
+        fseek($file, 9);
+        $pieces = ['one ', 'two'];
+        $made = static function (int $size) use (&$pieces): string {
+            return array_shift($pieces) ?? '';
+        };
+        $generator = (static function (): \Generator {
+            yield 'one ';
+            yield 'two';
+        })();
+        foreach ([['sent', $file], ['one two', $made], ['one two', $generator]] as [$text, $body]) {
+            self::assertSame($text, json_decode($this->fetch($client, 'POST', $url, ['body' => $body])[1], true)[2]);
+        }
+        $body = array_fill(0, 9, str_repeat('x', 900_000));
+        $this->expectException(TransportExceptionInterface::class);
+        $this->fetch($client, 'POST', $url, ['body' => (static fn (): \Generator => yield from $body)()]);
+    }
+
+    #[DataProvider('clients')]
+    public function testANameAndPasswordInTheAddress(HttpClientInterface $client): void
+    {
+        foreach (['site.example' => 'Basic ' . base64_encode('u:p w'), 'other.example' => null] as $host => $expected) {
+            $url = str_replace('http://site', 'http://u:p%20w@site', self::to("http://$host:" . self::$server->port . '/sent'));
+            $headers = array_change_key_case(json_decode($this->fetch($client, 'GET', $url)[1], true)[1]);
+            self::assertSame($expected, $headers['authorization'] ?? null);
+        }
+    }
+
+    #[DataProvider('clients')]
     public function testNoMoreRedirectsThanTheAppWants(HttpClientInterface $client): void
     {
         $url = self::to(self::to('http://site.example:' . self::$server->port . '/sent'));

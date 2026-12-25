@@ -6,6 +6,7 @@ namespace Wiqa\Symfony\Doctrine;
 
 use Doctrine\DBAL\Driver\Connection as DriverConnection;
 use Doctrine\DBAL\Driver\Middleware\AbstractConnectionMiddleware;
+use Doctrine\DBAL\Driver\Middleware\AbstractStatementMiddleware;
 use Doctrine\DBAL\Driver\Result as DriverResult;
 use Doctrine\DBAL\Driver\Statement as DriverStatement;
 use Wiqa\Guard\DatabaseGuard;
@@ -25,7 +26,8 @@ final class Connection extends AbstractConnectionMiddleware
     public function prepare(string $sql): DriverStatement
     {
         DatabaseGuard::statement($sql, $this->server);
-        return new Statement(parent::prepare($sql), $sql, $this->server, $this->question);
+        $class = method_exists(AbstractStatementMiddleware::class, 'bindParam') ? OldStatement::class : Statement::class;
+        return new $class(parent::prepare($sql), $sql, $this->server, $this->question);
     }
 
     public function query(string $sql): DriverResult
