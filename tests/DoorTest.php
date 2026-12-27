@@ -169,7 +169,7 @@ final class DoorTest extends TestCase
         $options = ['loginLimit' => 2];
         $try = fn (string $who, int $status, string $ip = '203.0.113.9'): string => self::kind($this->send(
             new Facts('POST', '/login', body: ['email' => $who, 'password' => 'x'], peer: $ip), $options, new Reply($status)));
-        self::assertSame(['', '', ''], [$try('a@x', 422), $try('a@x', 200), $try('a@x', 422)]);
+        self::assertSame(['', '', ''], [$try('a@x', 401), $try('a@x', 200), $try('a@x', 401)]);
         self::assertSame(['', 'login_locked_by_wiqa'], [$try('A@x ', 401), $try('a@x', 200)]);
         self::assertSame(['', ''], [$try('b@x', 200), $try('a@x', 200, '203.0.113.10')]);
         foreach (range(1, 5) as $i) { // one guess at each of many
@@ -177,6 +177,29 @@ final class DoorTest extends TestCase
         }
         self::assertSame('login_locked_by_wiqa', $try('d@x', 200));
         self::assertSame('', self::kind($this->send(new Facts('GET', '/login', peer: '203.0.113.9'), $options)));
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, int, callable(int): array<string, mixed>, int}> */
+    public static function forms(): iterable
+    {
+        yield 'the phone is being corrected' => [[], 8, static fn (int $i): array => ['phone' => '0100123' . (1000 + $i)], 8];
+        yield 'the address still has its limit' => [[], 20, static fn (int $i): array => ['phone' => '0100123' . (1000 + $i)], 12];
+        yield 'guesses' => [[], 8, static fn (int $i): array => ['password' => "guess $i"], 3];
+        yield 'a second step' => [[], 8, static fn (int $i): array => ['code' => "x$i"], 3];
+        yield 'a second step under another name' => [[], 8, static fn (int $i): array => ['step' => 1000 + $i], 3];
+        yield 'one password on many accounts' => [[], 20, static fn (int $i): array => ['email' => "u$i@x"], 12];
+        yield 'a path set aside' => [['paths' => ['/form' => ['brute-force']]], 20, static fn (int $i): array => ['password' => "weak $i"], 20];
+    }
+
+    /** @param array<string, mixed> $options */
+    #[DataProvider('forms')]
+    public function testAFormSentAgainWithTheSamePasswordIsNoNewGuess(array $options, int $count, callable $change, int $answered): void
+    {
+        foreach (['203.0.113.1' => 400, '203.0.113.2' => 422] as $ip => $status) {
+            $kinds = array_map(fn (int $i): string => self::kind($this->send(new Facts('POST', '/form', peer: $ip,
+                body: [...$change($i), ...array_diff_key(['email' => 'mona@x', 'password' => 'Long-pass 1'], $change($i))]), $options + ['loginLimit' => 3], new Reply($status))), range(1, $count));
+            self::assertCount($answered, array_keys($kinds, '', true), (string) $status);
+        }
     }
 
     public function testGuessingPasswordsUnderOtherNames(): void

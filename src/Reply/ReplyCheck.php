@@ -58,7 +58,7 @@ final class ReplyCheck
             in_array($status, Login::FAILED, true) => false,
             $status >= 200 && $status < 300 => true,
             default => null,
-        });
+        }, $visit->signedIn === null && in_array($status, Login::FORM_MISTAKE, true));
     }
 
     private static function errorPage(Visit $visit, string $body): void

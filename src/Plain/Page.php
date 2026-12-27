@@ -93,7 +93,7 @@ final class Page
         try {
             $answer = $this->wiqa->finish($this->visit, new Reply((int) http_response_code(), self::headers(), static fn (): string => $part));
         } catch (\Throwable) {
-            http_response_code(500); // an answer that could not be judged is not sent in block mode
+            self::status(500); // an answer that could not be judged is not sent in block mode
             return '';
         }
         return $answer === null || headers_sent() ? $part : self::send($answer);
@@ -126,7 +126,7 @@ final class Page
             $answer = $this->wiqa->finish($this->visit, new Reply((int) http_response_code(), self::headers(), null));
         } catch (\Throwable) {
             header_remove();
-            http_response_code(500);
+            self::status(500);
             return '';
         }
         return $answer === null ? '' : self::send($answer);
@@ -143,7 +143,7 @@ final class Page
     private static function send(Answer $answer): string
     {
         header_remove();
-        http_response_code($answer->status);
+        self::status($answer->status);
         foreach ($answer->headers as $name => $value) {
             header("$name: $value");
         }
@@ -203,5 +203,12 @@ final class Page
         foreach ($name as $key => $one) {
             yield from self::file("{$field}[$key]", $one, $type[$key] ?? '', $path[$key] ?? '', is_array($folders) ? $folders[$key] ?? '' : '');
         }
+    }
+
+    /** http_response_code() leaves a whole status line as it is, such as WordPress's "HTTP/1.1 302 Found". */
+    private static function status(int $code): void
+    {
+        $names = [400 => 'Bad Request', 403 => 'Forbidden', 413 => 'Content Too Large', 429 => 'Too Many Requests', 500 => 'Internal Server Error'];
+        header(($_SERVER['SERVER_PROTOCOL'] ?? 'HTTP/1.1') . " $code " . ($names[$code] ?? 'Refused'), true, $code);
     }
 }

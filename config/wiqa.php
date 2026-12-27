@@ -46,4 +46,7 @@ return [
     // One path where everything is only logged, or only the named checks. "*" is one part of the path:
     // ['/webhooks/github' => 'monitor', '/admin/posts/*' => ['xss']].
     'paths' => [],
+
+    // Judge PHP's own exec(), fopen(), curl_init(), mysqli_query()... where the classes of the app call them.
+    'nativeCalls' => true,
 ];

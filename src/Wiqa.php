@@ -11,6 +11,7 @@ use Wiqa\Guard\HostGuard;
 use Wiqa\Guard\OwnerGuard;
 use Wiqa\Guard\PathGuard;
 use Wiqa\Guard\SqlGuard;
+use Wiqa\Native\Watch;
 use Wiqa\Plain\Page;
 use Wiqa\Reply\Reply;
 use Wiqa\Reply\ReplyCheck;
@@ -45,6 +46,9 @@ final class Wiqa
         // nothing is written in monitor mode that a later switch to block would enforce
         $this->bansFile = $this->options->bansFile !== null && $this->options->mode === 'block' && $this->options->banAfter > 0
             ? new BansFile($this->options->bansFile, $this->say(...)) : null;
+        if ($this->options->nativeCalls) {
+            Watch::start();
+        }
     }
 
     /**

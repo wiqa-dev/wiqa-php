@@ -12,6 +12,11 @@ final class Login
 {
     /** A form error is a failed login too: Laravel answers 422 to a wrong password. */
     public const FAILED = [400, 401, 403, 422];
+    /** Also what a form says about a mistake in any other field. */
+    public const FORM_MISTAKE = [400, 422];
+    /** What a second step asks for, by its name or by its look: whoever guesses it sends the same password each time. */
+    private const CODE = '/code|token|otp|pin|answer|secret|2fa|mfa/i';
+    private const SHORT_NUMBER = '/^\s*+\d{4,8}\s*+$/D';
     private const ACCOUNT = '/^(e?-?mail|user(_?name)?|login|phone|mobile|account|identifier|national_?id)$/iD';
     private const LONGEST_ACCOUNT = 200;
     /** From so many different ones on a request names no account but tries to hide one. */
@@ -37,6 +42,29 @@ final class Login
         }
         $accounts = array_values(array_unique($accounts));
         return $tried ? (count($accounts) > self::MOST_ACCOUNTS ? [self::HIDDEN] : $accounts) : null;
+    }
+
+    /**
+     * A mark of the secrets the request tries, or '' when it names no account. For the same account after a form mistake they
+     * are no new guess. Two bytes of a hash: enough to tell guesses apart, too little to learn the password from.
+     *
+     * @param list<string> $accounts
+     */
+    public static function mark(Facts $facts, array $accounts): string
+    {
+        if ($accounts === [] || $accounts === [self::HIDDEN]) {
+            return '';
+        }
+        $tried = [];
+        foreach ($facts->bodies() as $body) {
+            foreach (is_array($body) ? self::fields($body, 2, 0) : [] as [$name, $value]) {
+                if (preg_match(Inputs::SECRET_NAME, $name) === 1 || preg_match(self::CODE, $name) === 1
+                    || ((is_string($value) || is_int($value)) && preg_match(self::SHORT_NUMBER, (string) $value) === 1)) {
+                    $tried[] = [$name, $value];
+                }
+            }
+        }
+        return substr(hash('sha256', serialize($tried)), 0, 4);
     }
 
     /**

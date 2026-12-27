@@ -66,9 +66,22 @@ Wiqa\Wiqa::protect(['mode' => 'monitor']);   // before anything else on the page
 
 The page is held back until it ends, so that a refusal can take its place even after some output. From 1,000,000 bytes on it is sent while it is made.
 
+### WordPress
+
+Install the library with Composer, then copy [`wordpress/wiqa.php`](wordpress/wiqa.php) to `wp-content/mu-plugins/wiqa.php`. The file looks for `vendor/autoload.php` under `ABSPATH`, `WP_CONTENT_DIR`, and the parent of `ABSPATH`, in that order. It starts in monitor mode. Set constants in `wp-config.php` before switching to block mode:
+
+```php
+define('WIQA_MODE', 'block');
+define('WIQA_OPTIONS', ['loginLimit' => 5]);
+```
+
+The must-use plugin captures the request before WordPress adds slashes, checks `wpdb` queries with MySQL rules, and checks outgoing WordPress HTTP API requests, including redirects after a visitor-selected destination. The plain-PHP answer check sees WordPress `Location` headers, including those made by `wp_redirect()`. It records `wp_login` and `wp_login_failed`. WordPress editor fields (`content`, `post_content`, `excerpt`, `post_excerpt`) may contain HTML on `wp-admin/post.php`, `wp-admin/admin-ajax.php`, and `/wp-json/wp/v2/` routes; only the XSS request check is skipped for those fields. WordPress must still sanitize content for users without `unfiltered_html`. The SQL check remains active on these routes. `WIQA_OPTIONS` accepts the [same options](#all-options) as other PHP apps.
+
 ### Calls to guard yourself
 
-PHP has no way to watch its own functions from a library. Laravel's and Symfony's calls are watched for you (see the table below). Everywhere else, put Wiqa at the call:
+Laravel's and Symfony's calls are watched for you (see the table below). So are PHP's own functions where a class of your app calls them: `exec("convert $file")` in `App\Http\Controllers\Photo` is judged as it stands, and so are `shell_exec`, `proc_open`, `fopen`, `file_get_contents`, `unlink`, `curl_init`, `curl_setopt`, `mysqli_query`, `pg_query` and the like. Code in a namespace asks for `App\Http\Controllers\exec` before PHP's `exec`, and Wiqa puts it there when composer loads the class. `'nativeCalls' => false` turns this off.
+
+That does not reach a call written `\exec(...)`, `use function exec`, backticks, `include`, methods such as `$mysqli->query()`, and code that has no namespace or is not a class composer loads, such as `routes/web.php` and pages without a framework. There, put Wiqa at the call:
 
 ```php
 use Wiqa\Pdo\Pdo;
@@ -116,6 +129,7 @@ A name that is not in this table does nothing, and the log says so. The names ar
 | `internalHosts` | `[]` | internal services users may name, exactly: `['10.0.0.5:9100']`. Passes only when the user sent the address alone; a URL to it is still judged |
 | `htmlFields` | `[]` | body fields that hold HTML on purpose, by path (`*` is one part of it): `['/admin/posts/*' => ['content', 'blocks.html']]`. Skips the XSS check only, so clean the HTML before showing it |
 | `paths` | `[]` | what is only logged on one path: `['/webhooks/github' => 'monitor', '/admin/posts/*' => ['xss']]`. See [Exceptions for one path](#exceptions-for-one-path) |
+| `nativeCalls` | `true` | judge PHP's own `exec`, `fopen`, `curl_init`, `mysqli_query`... where classes of the app call them. See [Calls to guard yourself](#calls-to-guard-yourself) |
 | `eventsFile` | none | a JSON-lines file of events for the monthly report (times, kinds, paths and addresses; never what was typed) |
 | `stateDir` | `storage/framework/wiqa` in Laravel, `var/wiqa` in Symfony, else a folder in the system's temporary one | where ban and login counts are kept between requests, in small files with hashed names. It has to be writable by the app's user, and one server's: several servers count apart |
 
@@ -153,7 +167,7 @@ The explanation and the fix stay in your log. The user gets only a `reference` t
 
 - A banned address gets `403` with `error: "banned_by_wiqa"` and a `Retry-After` header. In monitor mode nobody is banned; the log says `would-ban`, so you can pick a number safely.
 - Behind a proxy or Cloudflare every request seems to come from the proxy. Set your framework's trusted proxies, or `clientIpHeader`, or one attacker could get everyone banned. Name only a header your own proxy sets: a visitor can fake any other. Loopback addresses are never banned.
-- Laravel's and Symfony's own logins tell Wiqa whether a sign-in worked. In an app that signs users in by itself, call `Wiqa::signedIn(true)` or `Wiqa::signedIn(false)`. Without that, a request with a password-like field answered 400, 401, 403 or 422 counts as failed, and a login page that answers a wrong password with 200 or 302 is not seen.
+- Laravel's and Symfony's own logins tell Wiqa whether a sign-in worked. In an app that signs users in by itself, call `Wiqa::signedIn(true)` or `Wiqa::signedIn(false)`. Without that, a request with a password-like field answered 400, 401, 403 or 422 counts as failed (the same form sent again after a 400 or 422 with the same password, to correct a phone number for example, is no new guess), and a login page that answers a wrong password with 200 or 302 is not seen. Where the password itself is what your sign-up refuses, set the path aside: `'paths' => ['/signup' => ['brute-force']]`.
 
 ### Stop users opening each other's records (IDOR, opt-in)
 
@@ -200,17 +214,17 @@ SQL is read by the rules of the server it goes to: MySQL and MariaDB, PostgreSQL
 
 ## Not covered
 
-- PHP's own functions when they are called directly, in Laravel and Symfony too: `exec`, `shell_exec`, `new Process(...)`, `file_get_contents`, `fopen`, `include`, `curl_exec`, `SoapClient`, `mysqli`, `new PDO(...)`, and Doctrine's `getNativeConnection()`. Use the calls under [Calls to guard yourself](#calls-to-guard-yourself).
+- PHP's own functions where the class that calls them is not reached (see [Calls to guard yourself](#calls-to-guard-yourself)): `\exec(...)`, `use function exec`, backticks, code without a namespace, `include`. Also calls that vendor packages make, redirects that curl follows by itself, and the objects `new Process(...)`, `SoapClient`, `mysqli`, `new PDO(...)` and Doctrine's `getNativeConnection()`.
 - `unserialize()` and the XML functions themselves: serialized objects and external entities are caught in the request, not where they are read.
 - A visitor who types a literal piece of the app's own raw SQL into a value that is pasted there (`name,price` or `order by name` in a search built by hand) can be refused. So can a bound value that repeats a part of that same statement with its signs (`price < 100` in a search whose SQL holds `price < 100`): Wiqa sees the text in the statement and does not know that it came from you. And a visitor-chosen column or direction in `ORDER BY` (`name desc`) passes, so allow only the columns you mean.
-- A value the app changes in a way of its own before it goes into raw SQL or a command (letters replaced, reversed, cut in the middle or at a sign such as a colon): it is no longer the text the user sent. Bind the parameters there.
+- A value the app changes in a way of its own before it goes into raw SQL or a command: letters after the first quote replaced by others, or the text cut at an uncommon length. Common changes are looked for: Arabic letters, vowels and digits made alike, accents removed, full width signs, another name before the quote, common lengths, the text reversed. Bind the parameters there.
 - JSON whose field names start with `$`, as some .NET and Java APIs send (`$type`, `$values`): they look like MongoDB operators and are refused in block mode. Name `nosql-operator` in `paths` for those addresses.
 - After `Wiqa::url($url)` the client asks for the name's address again, which a hostile DNS server can answer differently, and it follows redirects by itself. Laravel's and Symfony's own clients connect to the address that was judged and have each redirect judged.
 - A host that is a bare word (`localhost`, `redis`) and not in a URL is not looked for in what the user sent.
 - Text read back from the database is not remembered from `query()` on persistent PDO connections, or with `PDO::FETCH_LAZY`. On a connection with a statement class of the app's own (`PDO::ATTR_STATEMENT_CLASS`), the values of a prepared statement are not judged: no `ownedBy`, no mass assignment there. The SQL text still is.
 - Ownership of records that only decide which other rows are returned (`WHERE order_id IN (SELECT id FROM orders WHERE id = ?)`), and conditions other than `=`, `IN`, `= ANY` and `BETWEEN` on the id (`LIKE`, `<`, `id + 0`). Filter by the owner there.
 - Weak password hashing and JWT misuse, which the Node and Python packages warn about.
-- WordPress: `wpdb` is not watched.
+- In WordPress, `wpdb` calls made before must-use plugins load, direct `mysqli` or PDO calls, and HTTP clients outside WordPress's HTTP API are not watched automatically. Use the guarded calls at those other calls. WordPress HTTP redirects are checked only after a visitor-selected initial destination. A URL changed by another Requests hook after Wiqa's redirect hook is outside this check.
 - An answer that is streamed has already begun when a refusal comes: the dangerous call does not run and the stream ends, but the status is already sent.
 - A text without spaces that is a regular expression with a nested quantifier (`(a+)+`) is refused in block mode wherever it is sent. Inside a sentence it passes.
 - The user's text that is only an internal address (`127.0.0.1`), while the same request makes the app call a service on that address: the call is refused, unless you list the service in `internalHosts`.
@@ -229,7 +243,8 @@ SQL is read by the rules of the server it goes to: MySQL and MariaDB, PostgreSQL
 - **Symfony**: ضيف `Wiqa\Symfony\WiqaBundle` في `config/bundles.php`، والوضع في `config/packages/wiqa.yaml`.
 - **Slim** وأي تطبيق PSR-15: ضيف `Wiqa\Psr\Protect` آخر واحدة.
 - **PHP من غير framework**: `Wiqa::protect(['mode' => 'monitor'])` أول سطر في الصفحة، و`new Wiqa\Pdo\Pdo(...)` بدل `new PDO(...)`.
-- **الدوال الأصلية بتاعة PHP** زي `exec` و`file_get_contents` و`curl` و`mysqli` محدش يقدر يراقبها من مكتبة. حط `Wiqa::command()` أو `Wiqa::file()` أو `Wiqa::url()` أو `Wiqa::sql()` حوالين القيمة.
+- **الدوال الأصلية بتاعة PHP** زي `exec` و`file_get_contents` و`curl_init` و`mysqli_query` بتتراقب لوحدها جوه الكلاسات بتاعتك. في أي مكان تاني (صفحة من غير framework أو `routes/web.php`) حط `Wiqa::command()` أو `Wiqa::file()` أو `Wiqa::url()` أو `Wiqa::sql()` حوالين القيمة.
+- **WordPress**: انسخ `wordpress/wiqa.php` في `wp-content/mu-plugins`، والتفاصيل فوق.
 - **لو ورا Cloudflare أو nginx** لازم تعرّف الـ framework بالـ proxy، أو تحدد `clientIpHeader`، وإلا كل الطلبات هتبان جاية من نفس العنوان.
 - **صفحة واحدة فيها مشكلة؟** استخدم `paths`، وسمّي الفحص اللي عايز توقفه فيها بس.
 - **بيانات حد تاني** (IDOR): قولها مين المستخدم بـ `Wiqa::setUser($user->id)` ومين صاحب السجل بـ `Wiqa::ownedBy('orders', 'user_id')`.

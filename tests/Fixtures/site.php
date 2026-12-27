@@ -55,6 +55,10 @@ switch ($path) {
         }
         header('Location: ' . $_GET['q']);
         break;
+    case '/line-go':
+        header('HTTP/1.1 302 Found', true, 302);
+        header('Location: ' . $_GET['q'], true, 302);
+        break;
     case '/flushed-go':
         ob_flush();
         ob_end_flush();
