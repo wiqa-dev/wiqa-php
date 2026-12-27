@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Wiqa\Blocked;
 use Wiqa\Facts;
 use Wiqa\Native\Watch;
+use Wiqa\Tests\Fixtures\Native\Own\Runner;
 use Wiqa\Tests\Fixtures\Native\Shop;
 use Wiqa\Tests\Fixtures\Native\Told\Reader;
 use Wiqa\Visit;
@@ -96,6 +97,14 @@ final class NativeTest extends TestCase
         $server->stop();
         $this->expectException(Blocked::class);
         (new Reader())->ran('echo a & echo b');
+    }
+
+    public function testFunctionsTheAppDeclaresItselfStayItsOwn(): void
+    {
+        $this->shop('block', '../Shop.php');
+        self::assertSame('own x kept x', (new Runner())->ran('x'));
+        $this->expectException(Blocked::class);
+        (new Runner())->page(__DIR__ . '/Fixtures/Native/Told/../Shop.php');
     }
 
     public function testEveryFunctionCanBeWrapped(): void

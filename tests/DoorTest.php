@@ -8,9 +8,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Wiqa\Answer;
 use Wiqa\Door\Door;
+use Wiqa\Door\Login;
 use Wiqa\Facts;
 use Wiqa\Reply\Reply;
 use Wiqa\SentFile;
+use Wiqa\State\Store;
 use Wiqa\Visit;
 use Wiqa\Wiqa;
 
@@ -187,6 +189,8 @@ final class DoorTest extends TestCase
         yield 'guesses' => [[], 8, static fn (int $i): array => ['password' => "guess $i"], 3];
         yield 'a second step' => [[], 8, static fn (int $i): array => ['code' => "x$i"], 3];
         yield 'a second step under another name' => [[], 8, static fn (int $i): array => ['step' => 1000 + $i], 3];
+        yield 'the postal code is being corrected' => [[], 8, static fn (int $i): array => ['postalCode' => (string) (11000 + $i)], 8];
+        yield 'a code sent to the phone' => [[], 8, static fn (int $i): array => ['phone_code' => 1000 + $i], 3];
         yield 'one password on many accounts' => [[], 20, static fn (int $i): array => ['email' => "u$i@x"], 12];
         yield 'a path set aside' => [['paths' => ['/form' => ['brute-force']]], 20, static fn (int $i): array => ['password' => "weak $i"], 20];
     }
@@ -200,6 +204,18 @@ final class DoorTest extends TestCase
                 body: [...$change($i), ...array_diff_key(['email' => 'mona@x', 'password' => 'Long-pass 1'], $change($i))]), $options + ['loginLimit' => 3], new Reply($status))), range(1, $count));
             self::assertCount($answered, array_keys($kinds, '', true), (string) $status);
         }
+    }
+
+    public function testNobodyCanWorkOutWhichGuessesShareAMark(): void
+    {
+        $marks = array_map(static fn (string $key): string => Login::mark(new Facts(body: ['email' => 'a@x', 'password' => 'guess195']), ['a@x'], $key), ['1', '2', '3']);
+        self::assertGreaterThan(1, count(array_unique($marks)));
+        [$here, $again, $there] = array_map(fn (string $dir): string => (new Store($dir, static fn (): bool => true))->secret(), [$this->dir, $this->dir, "$this->dir/b"]);
+        self::assertSame(32, strlen($here));
+        self::assertSame($here, $again);
+        self::assertNotSame($here, $there);
+        unlink("$this->dir/b/secret");
+        rmdir("$this->dir/b");
     }
 
     public function testGuessingPasswordsUnderOtherNames(): void

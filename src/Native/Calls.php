@@ -12,6 +12,8 @@ use Wiqa\Guard\SqlGuard;
 /** PHP's own functions that act on what they are given, and what each of their arguments has to be judged as. */
 final class Calls
 {
+    /** They leave the headers of an answer in $http_response_header. */
+    public const TELLS_HEADERS = ['fopen', 'file', 'file_get_contents', 'readfile', 'copy', 'file_put_contents'];
     private const COMMAND = 'command';
     /** A file, or an address where PHP opens one as a file. */
     private const FILE = 'file';
@@ -38,12 +40,6 @@ final class Calls
         'pg_query' => [self::PGSQL, self::PGSQL], 'pg_send_query' => [1 => self::PGSQL], 'pg_query_params' => [self::PGSQL, self::PGSQL],
         'pg_prepare' => [1 => self::PGSQL, 2 => self::PGSQL],
     ];
-
-    /** Does it leave the headers of an answer in $http_response_header? */
-    public static function tellsHeaders(string $function): bool
-    {
-        return in_array($function, ['fopen', 'file', 'file_get_contents', 'readfile', 'copy', 'file_put_contents'], true);
-    }
 
     /** @param array<int|string, mixed> $given the arguments, by place or by name */
     public static function judge(string $function, array $given): void

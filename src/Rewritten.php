@@ -13,9 +13,11 @@ final class Rewritten
 {
     /** Bytes in the longest text that an app makes a file name, an address or a search out of. */
     private const LONGEST_NAME = 512;
+    /** The same for a text that is spelled in other ways. */
+    private const LONGEST_SPELLED = 4096;
     /** Where apps cut a text: the sizes of columns, titles and messages, in letters. */
     private const CUTS = [10, 15, 16, 20, 25, 30, 32, 40, 50, 60, 64, 70, 80, 100, 120, 128, 140, 150, 160, 180, 191, 200, 250, 255, 256, 300, 500, 512, 1000, 1024];
-    private const MOST_CUT = 4200;
+    private const MOST_CUT = 4096;
     private const W = '[\w\x80-\xFF]';
     /** Between the app's own quotes these join a text to the statement. */
     private const OPERATORS = 'or|and|xor|not|is|in|i?like|rlike|regexp|glob|match|between|div|mod|collate';
@@ -69,7 +71,7 @@ final class Rewritten
         }
         $quoted = strpbrk($text, '\'"`') !== false;
         $letters = preg_match_all('/./us', substr($text, 0, self::MOST_CUT), $all) > 0 ? $all[0] : [];
-        if ($quoted && strlen($text) <= self::LONGEST_NAME && $letters !== []) {
+        if ($quoted && strlen($text) <= self::LONGEST_SPELLED && $letters !== []) {
             $tails[] = implode('', array_reverse($letters));
         }
         foreach (self::CUTS as $most) {
@@ -78,7 +80,8 @@ final class Rewritten
             }
             $cut = implode('', array_slice($letters, 0, $most));
             $tails[] = self::fromTheQuote($cut);
-            if (strpbrk($cut, ';|&`$') !== false && self::runs($cut)) {
+            // "a > file", but not "price < 100 and"
+            if (preg_match('/[;|&`$]|[<>]\s*+[^\s\d=<>]/', $cut) === 1 && self::runs($cut)) {
                 $tails[] = $cut; // without a quote it is a piece of a statement that people may write too: "(a = 1 or"
             }
         }
@@ -93,7 +96,7 @@ final class Rewritten
     /** Is it one of the texts that kept() spells in other ways? */
     public static function isSpelled(string $text): bool
     {
-        return preg_match('/[\x80-\xFF]/', $text) === 1 && strlen($text) <= self::LONGEST_NAME && self::acts(strtr($text, Spelling::ascii()));
+        return preg_match('/[\x80-\xFF]/', $text) === 1 && strlen($text) <= self::LONGEST_SPELLED && self::acts(strtr($text, Spelling::ascii()));
     }
 
     private static function fromTheQuote(string $text): string

@@ -95,7 +95,7 @@ final class Door
      */
     private static function withoutCorrections(Visit $visit, array $counts): array
     {
-        $mark = Login::mark($visit->facts, Login::accounts($visit->facts) ?? []);
+        $mark = Login::mark($visit->facts, Login::accounts($visit->facts) ?? [], $visit->wiqa->store->secret());
         if ($mark === '') {
             return $counts;
         }

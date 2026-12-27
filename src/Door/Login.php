@@ -17,6 +17,9 @@ final class Login
     /** What a second step asks for, by its name or by its look: whoever guesses it sends the same password each time. */
     private const CODE = '/code|token|otp|pin|answer|secret|2fa|mfa/i';
     private const SHORT_NUMBER = '/^\s*+\d{4,8}\s*+$/D';
+    /** Numbers people correct in a form, which no app asks for as a secret. */
+    private const PLAIN = '/(?:zip|(?:zip|post|postal|country|area|city)[ _-]?code|price|amount|quantity|qty|phone|mobile|tel|fax'
+        . '|street|building|floor|apartment|house)(?:[ _-]?(?:number|no))?$/iD';
     private const ACCOUNT = '/^(e?-?mail|user(_?name)?|login|phone|mobile|account|identifier|national_?id)$/iD';
     private const LONGEST_ACCOUNT = 200;
     /** From so many different ones on a request names no account but tries to hide one. */
@@ -49,22 +52,23 @@ final class Login
      * are no new guess. Two bytes of a hash: enough to tell guesses apart, too little to learn the password from.
      *
      * @param list<string> $accounts
+     * @param string $key without it an attacker could choose guesses that share a mark
      */
-    public static function mark(Facts $facts, array $accounts): string
+    public static function mark(Facts $facts, array $accounts, string $key): string
     {
-        if ($accounts === [] || $accounts === [self::HIDDEN]) {
+        if ($accounts === [] || $accounts === [self::HIDDEN] || $key === '') {
             return '';
         }
         $tried = [];
         foreach ($facts->bodies() as $body) {
             foreach (is_array($body) ? self::fields($body, 2, 0) : [] as [$name, $value]) {
-                if (preg_match(Inputs::SECRET_NAME, $name) === 1 || preg_match(self::CODE, $name) === 1
-                    || ((is_string($value) || is_int($value)) && preg_match(self::SHORT_NUMBER, (string) $value) === 1)) {
+                if (preg_match(Inputs::SECRET_NAME, $name) === 1 || (preg_match(self::PLAIN, $name) !== 1 && (preg_match(self::CODE, $name) === 1
+                    || ((is_string($value) || is_int($value)) && preg_match(self::SHORT_NUMBER, (string) $value) === 1)))) {
                     $tried[] = [$name, $value];
                 }
             }
         }
-        return substr(hash('sha256', serialize($tried)), 0, 4);
+        return substr(hash_hmac('sha256', serialize($tried), $key), 0, 4);
     }
 
     /**
