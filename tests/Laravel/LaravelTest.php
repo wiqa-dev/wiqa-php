@@ -249,6 +249,28 @@ final class LaravelTest extends TestCase
         self::assertCount(1, DB::select('select * from people where rowid = 1 or 1=1'));
     }
 
+    public function testAWeakKeyOfTokensIsLogged(): void
+    {
+        $lines = [];
+        $this->app['log']->listen(static function (object $one) use (&$lines): void {
+            $lines[] = $one->message;
+        });
+        $folder = sys_get_temp_dir() . '/wiqa-laravel-' . bin2hex(random_bytes(6)); // what is said once a day is said anew
+        $this->app['config']->set('wiqa.stateDir', $folder);
+        $this->app->forgetInstance(\Wiqa\Wiqa::class);
+        $this->app['config']->set('jwt', ['secret' => str_repeat('k9', 32), 'algo' => 'HS256']);
+        $this->get('/fine');
+        $this->app['config']->set('jwt', ['secret' => 'short', 'algo' => 'RS256']);
+        $this->get('/fine');
+        self::assertStringNotContainsString('jwt-misuse', implode($lines));
+        $this->app['config']->set('jwt', ['secret' => 'changeme-9']);
+        $this->get('/fine')->assertOk();
+        self::assertStringContainsString('jwt-misuse', implode($lines));
+        self::assertStringNotContainsString('changeme-9', implode($lines));
+        array_map(unlink(...), glob("$folder/*") ?: []);
+        @rmdir($folder);
+    }
+
     public function testOrdinaryTextPasses(): void
     {
         $this->block();

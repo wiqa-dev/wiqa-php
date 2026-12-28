@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Wiqa\Native;
 
 use Wiqa\Guard\CommandGuard;
+use Wiqa\Guard\DataGuard;
 use Wiqa\Guard\HostGuard;
 use Wiqa\Guard\PathGuard;
 use Wiqa\Guard\SqlGuard;
+use Wiqa\Guard\WeaknessGuard;
 
 /** PHP's own functions that act on what they are given, and what each of their arguments has to be judged as. */
 final class Calls
@@ -23,6 +25,11 @@ final class Calls
     /** The number and the value of an option of curl. */
     private const OPTION = 'option';
     private const OPTIONS = 'options';
+    /** What unserialize() makes objects of. */
+    private const DATA = 'data';
+    /** What is hashed, or signed with a key. */
+    private const HASHED = 'hashed';
+    private const SIGNED = 'signed';
 
     /** What to judge, by the place of the argument. */
     public const JUDGED = [
@@ -39,6 +46,7 @@ final class Calls
         'mysqli_prepare' => [1 => self::MYSQL], 'mysqli_execute_query' => [1 => self::MYSQL],
         'pg_query' => [self::PGSQL, self::PGSQL], 'pg_send_query' => [1 => self::PGSQL], 'pg_query_params' => [self::PGSQL, self::PGSQL],
         'pg_prepare' => [1 => self::PGSQL, 2 => self::PGSQL],
+        'unserialize' => [self::DATA], 'md5' => [self::HASHED], 'sha1' => [self::HASHED], 'hash' => [1 => self::HASHED], 'hash_hmac' => [1 => self::SIGNED],
     ];
 
     /** @param array<int|string, mixed> $given the arguments, by place or by name */
@@ -51,7 +59,13 @@ final class Calls
         }
         foreach (self::JUDGED[$function] as $place => $as) {
             $value = $given[$place] ?? null;
-            if ($as === self::OPTION) {
+            if ($as === self::DATA) {
+                DataGuard::check(self::text($value), $given[1] ?? null);
+            } elseif ($as === self::HASHED) {
+                WeaknessGuard::hash($function === 'hash' ? self::text($given[0] ?? null) : $function, self::text($value));
+            } elseif ($as === self::SIGNED) {
+                WeaknessGuard::signature(self::text($given[0] ?? null), self::text($value), self::text($given[2] ?? null));
+            } elseif ($as === self::OPTION) {
                 self::option($value, $given[$place + 1] ?? null);
             } elseif ($as === self::OPTIONS) {
                 foreach (is_array($value) ? $value : [] as $option => $its) {
@@ -61,6 +75,11 @@ final class Calls
                 self::one($as, is_array($value) ? array_values(array_map(strval(...), $value)) : (string) $value);
             }
         }
+    }
+
+    private static function text(mixed $value): string
+    {
+        return is_scalar($value) || $value instanceof \Stringable ? (string) $value : '';
     }
 
     /** @param string|list<string> $value */

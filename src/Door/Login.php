@@ -16,6 +16,8 @@ final class Login
     public const FORM_MISTAKE = [400, 422];
     /** What a second step asks for, by its name or by its look: whoever guesses it sends the same password each time. */
     private const CODE = '/code|token|otp|pin|answer|secret|2fa|mfa/i';
+    private const ONCE = '/(?:otp|pin|passcode)$/iD';
+    private const SHORTEST_PASSWORD = 4;
     private const SHORT_NUMBER = '/^\s*+\d{4,8}\s*+$/D';
     /** Numbers people correct in a form, which no app asks for as a secret. */
     private const PLAIN = '/(?:zip|(?:zip|post|postal|country|area|city)[ _-]?code|price|amount|quantity|qty|phone|mobile|tel|fax'
@@ -45,6 +47,27 @@ final class Login
         }
         $accounts = array_values(array_unique($accounts));
         return $tried ? (count($accounts) > self::MOST_ACCOUNTS ? [self::HIDDEN] : $accounts) : null;
+    }
+
+    /**
+     * The passwords a request holds. Codes that are used once are none: a fast hash is enough for them.
+     *
+     * @param list<Facts> $sent
+     * @return list<string>
+     */
+    public static function passwords(array $sent): array
+    {
+        $passwords = [];
+        foreach ($sent as $facts) {
+            foreach ($facts->bodies() as $body) {
+                foreach (is_array($body) ? self::fields($body, 2, 0) : [] as [$name, $value]) {
+                    if (is_string($value) && strlen($value) >= self::SHORTEST_PASSWORD && preg_match(Inputs::SECRET_NAME, $name) === 1 && preg_match(self::ONCE, $name) !== 1) {
+                        $passwords[] = $value;
+                    }
+                }
+            }
+        }
+        return array_values(array_unique($passwords));
     }
 
     /**

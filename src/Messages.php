@@ -33,7 +33,7 @@ final class Messages
             'ابعت كلام اليوزر كقيمة للقالب: Blade::render(\'أهلا {{ $name }}\', ["name" => $name])، ومتلزقوش في نص القالب.',
         ],
         'unsafe-deserialization' => [
-            'الطلب فيه object متحوّل لنص بـ serialize. لو الكود بيعمل له unserialize، المهاجم يقدر يشغّل كود على السيرفر بمجرد ما يبعته.',
+            'الطلب فيه object متحوّل لنص بـ serialize. لو الكود عمل له unserialize، المهاجم يقدر يشغّل كود على السيرفر بمجرد ما يبعته.',
             'استخدم json_encode و json_decode مع أي حاجة جاية من اليوزر، ولو لازم unserialize حط ["allowed_classes" => false].',
         ],
         'xml-external-entity' => [
@@ -83,6 +83,14 @@ final class Messages
         'misconfig' => [
             'إعداد خطر في التطبيق.',
             'cookie الجلسة لازم HttpOnly و Secure (في config/session.php أو setcookie)، وCORS مع credentials لازم يحدد مواقع بعينها مش * ولا null.',
+        ],
+        'weak-password-hash' => [
+            'الباسورد اللي اليوزر بعته اتعمله hash بـ md5 أو sha1. ده hash سريع، ولو الداتابيز اتسربت الباسوردات هتتكسر بسرعة.',
+            'استخدم password_hash و password_verify (أو Hash::make في Laravel)، ولما اليوزر يدخل صح خزّن باسورده من جديد بالطريقة دي.',
+        ],
+        'jwt-misuse' => [
+            'المفتاح اللي بيوقّع التوكن (JWT) قصير أو معروف. المهاجم ممكن يخمّنه ويزوّر توكن ويدخل بأي حساب، حتى الأدمن.',
+            'خلّي المفتاح عشوائي وطويل: bin2hex(random_bytes(32))، وحطه في .env مش في الكود. التوكنات القديمة هتبطل، والناس هتدخل من جديد.',
         ],
         'oversized-input' => [
             'الطلب كبير أو متداخل زيادة عن اللي ينفع يتفحص كله.',

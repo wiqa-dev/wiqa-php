@@ -75,10 +75,38 @@ final class DoorTest extends TestCase
         yield 'object in a cookie in base64' => [new Facts(cookies: ['d' => base64_encode('O:8:"Evil\Obj":0:{}')]), 'unsafe-deserialization'];
         yield 'object as the body' => [new Facts(text: 'O:8:"Evil\Obj":0:{}'), 'unsafe-deserialization'];
         yield 'xml' => [new Facts(text: '<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a>&x;</a>'), 'xml-external-entity'];
+        $entity = '<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a>&x;</a>';
+        yield 'a file of xml' => [new Facts(files: [self::xml($entity)]), 'xml-external-entity'];
+        yield 'a file of xml in UTF-16' => [new Facts(files: [self::xml("\xFF\xFE" . mb_convert_encoding($entity, 'UTF-16LE'))]), 'xml-external-entity'];
+        yield 'a file of xml behind what looks like its end' => [new Facts(files: [self::xml('<?xml version="1.0"?><!-- <a> --><!DOCTYPE a [<!-- ]> <a> \' --><!ENTITY y "]>">' . "\n" . '<!ENTITY x SYSTEM "file:///etc/passwd">]><a>&x;</a>')]), 'xml-external-entity'];
+        yield 'a file of xml, on the edge of a piece' => [new Facts(files: [self::xml('<!--' . str_repeat(' ', 1_048_576 - 26) . '-->' . $entity)]), 'xml-external-entity'];
+        yield 'a file of xml with a long declaration' => [new Facts(files: [self::xml('<!DOCTYPE a [<!ENTITY' . str_repeat(' ', 6_000_000) . 'x SYSTEM "file:///etc/passwd">]>')]), 'xml-external-entity'];
         yield 'xml in UTF-16' => [new Facts(text: mb_convert_encoding('<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]>', 'UTF-16LE')), 'xml-external-entity'];
-        yield 'file' => [new Facts(files: [new SentFile('f', 'me.php', 'image/png', __FILE__)]), 'malicious-upload'];
+        yield 'file' => [new Facts(files: [new SentFile('f', 'me.php', 'image/png', __DIR__ . '/Fixtures/Native/Shop.php')]), 'malicious-upload'];
         yield 'markup in the name of a file' => [new Facts(files: [new SentFile('f', '<img src=x onerror=x()>.txt', 'text/plain', null)]), 'xss'];
         yield 'too deep' => [new Facts(text: str_repeat('[', 300) . str_repeat(']', 300)), 'oversized-input'];
+    }
+
+    private static function xml(string $text): SentFile
+    {
+        return new SentFile('f', 'invoice.bin', 'application/octet-stream', null, static function () use ($text): mixed {
+            $stream = fopen('php://memory', 'w+b');
+            fwrite($stream, $text);
+            rewind($stream);
+            return $stream;
+        });
+    }
+
+    public function testOrdinaryFilesOfXmlPass(): void
+    {
+        $drawing = '<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" ['
+            . '<!ENTITY ns_svg "http://www.w3.org/2000/svg">]><svg xmlns="&ns_svg;"/>';
+        $entity = '<!ENTITY x SYSTEM "file:///etc/passwd">';
+        foreach ([$drawing, "<?xml version='1.0'?><doc><![CDATA[<!DOCTYPE a [$entity]>]]></doc>", '<!--', '<!-->', '<', '<?', '<?x', '<!DOCTYPE', '<!DOCTYPE a [<!--' . str_repeat(' ', 1_100_000) . "-->]><a><![CDATA[$entity]]></a>",
+            "<!DOCTYPE plist PUBLIC '-//Apple//DTD PLIST 1.0//EN' 'http://www.apple.com/DTDs/PropertyList-1.0.dtd'><plist>$entity</plist>", '<a>' . str_repeat('<b>قهوة</b>', 600_000) . '</a>', 'how to write <!ENTITY x SYSTEM "y">', ''] as $text) {
+            self::assertNull($this->send(new Facts(files: [self::xml($text)])));
+        }
+        self::assertSame([], $this->log);
     }
 
     #[DataProvider('attacks')]
