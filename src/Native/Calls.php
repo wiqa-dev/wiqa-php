@@ -100,7 +100,6 @@ final class Calls
         }
     }
 
-    /** curl and the sockets take a host without a scheme too. */
     private static function address(string $value): void
     {
         $value = trim($value);
@@ -108,7 +107,6 @@ final class Calls
             PathGuard::check($value);
             return;
         }
-        $host = filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false ? $value : "[$value]";
-        HostGuard::checkUrl(str_contains($value, '://') ? $value : "http://$host");
+        HostGuard::checkHost($value);
     }
 }

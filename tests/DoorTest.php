@@ -372,6 +372,28 @@ final class DoorTest extends TestCase
         unlink($this->dir);
     }
 
+    public function testAnAddressThatIsNoHostIsAPath(): void
+    {
+        $ask = fn (string $sent, string $opened): string => self::kind($this->send(new Facts(query: ['url' => $sent]), [], null, static function () use ($opened): void {
+            try {
+                Wiqa::url($opened);
+            } catch (\Wiqa\Blocked) { // the answer says why
+            }
+        }));
+        foreach (['file:///etc/passwd', ' FILE:///etc/passwd', 'file://localhost/etc/passwd', 'php://filter/resource=/etc/passwd', 'data:text/plain,x', '../../etc/passwd', '/etc/passwd'] as $url) {
+            self::assertSame('path-traversal', $ask($url, $url), $url);
+        }
+        foreach (['127.0.0.1', '127.0.0.1:6379/x', 'localhost', '::1', '[::1]:80', 'gopher://127.0.0.1:6379/_x', 'ftp://127.0.0.1/'] as $url) {
+            self::assertSame('ssrf', $ask($url, $url), $url);
+        }
+        foreach (['8.8.8.8', 'https://8.8.8.8/a/../b?file=x', 'photo.png', 'قهوة'] as $url) {
+            self::assertSame('', $ask($url, $url), $url);
+        }
+        // the app's own, whatever was sent
+        self::assertSame('', $ask('/etc/hosts', 'file:///app/config.json'));
+        self::assertSame('', $ask('8.8.8.8', '127.0.0.1:6379'));
+    }
+
     public function testNamesThatNoHostCanHaveStopNothing(): void
     {
         foreach (["a\0b.invalid", "\u{AD}", "\u{200B}", str_repeat('a', 300) . '.invalid'] as $host) {
