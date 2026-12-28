@@ -1,6 +1,6 @@
 {
     "name": "wiqa/wiqa",
-    "description": "In-app protection for PHP, Laravel, Symfony and Slim: judges the exact query, command, path or request your app is about to use.",
+    "description": "In-app protection for PHP, Laravel, Symfony, Slim and WordPress: judges the exact query, command, path or request your app is about to use.",
     "keywords": [
         "security",
         "waf",
@@ -10,11 +10,18 @@
         "laravel",
         "symfony",
         "slim",
+        "wordpress",
         "psr-15"
     ],
     "type": "library",
     "license": "FSL-1.1-ALv2",
     "homepage": "https://wiqa.shift-agency.net",
+    "support": {
+        "issues": "https://github.com/wiqa-dev/wiqa-php/issues",
+        "source": "https://github.com/wiqa-dev/wiqa-php",
+        "docs": "https://github.com/wiqa-dev/wiqa-php#readme",
+        "security": "https://github.com/wiqa-dev/wiqa-php/security/policy"
+    },
     "authors": [
         {
             "name": "essamaboelmgd"

@@ -115,7 +115,8 @@ final readonly class Facts
         $form = $type === 'application/x-www-form-urlencoded';
         $parts = $form && $text !== '' ? ['pairs' => self::pairs($text)] : [];
         if ($form && $text !== '' && ($parsed === [] || $parsed === null)) {
-            @parse_str($text, $parts['form']); // it warns of more fields than max_input_vars
+            // it warns of more fields than max_input_vars; NUL as it is stops PHP 8.6, and hid the rest of the form before
+            @parse_str(str_replace("\0", '%00', $text), $parts['form']);
         }
         // JSON may say that it is a form
         return $text !== '' && (!$form || str_contains('{[<', ltrim($text)[0] ?? ' ')) ? $parts + ['text' => $text] : $parts;

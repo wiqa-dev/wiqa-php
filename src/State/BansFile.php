@@ -28,7 +28,7 @@ final class BansFile
     /** The seconds an address is still banned for, or 0. */
     public function remaining(string $ip): int
     {
-        $size = is_file($this->file) ? (int) filesize($this->file) : 0;
+        $size = is_file($this->file) ? (int) @filesize($this->file) : 0;
         if ($size === 0) {
             return 0;
         }

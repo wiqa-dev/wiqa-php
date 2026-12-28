@@ -61,7 +61,7 @@ final class PlainTest extends TestCase
         [$status, , $headers] = self::$servers['block']->ask($path);
         self::assertSame(403, $status);
         self::assertStringNotContainsString('evil', implode("\n", $headers));
-        foreach (['/clean-go', '/flushed-go'] as $other) {
+        foreach (['/clean-go', '/flushed-go', '/line-go'] as $other) {
             [$status, $body, $headers] = self::$servers['block']->ask(str_replace('/go', $other, $path));
             self::assertSame([403, 'open-redirect'], [$status, json_decode($body, true)['kind'] ?? $body]);
             self::assertStringNotContainsString('evil', implode("\n", $headers));

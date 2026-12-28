@@ -39,15 +39,17 @@ final class Inputs
     private const CONTROLS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F";
     private const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-';
     private const SHORTEST_BASE64 = 8;
+    /** Texts with the look of an attack that are spelled in every way. After them each is spelled in the last way only. */
+    private const MOST_SPELLED = 1000;
     private const SHORTEST_PIECE = 3;
     private const NO_OPERATOR = '(?!.*\b(?:or|and|xor|not|is|in|i?like|rlike|regexp|glob|match|between|div|mod|collate)\b)';
     /**
      * Words people write that raw SQL of an app may hold too, and that do nothing by themselves: a name in quotes or brackets,
-     * one with a quote on one side (my dogs' toys, the 'new arrivals'), count(*). Beside quotes no operator may stand:
-     * 'or 1 or' closes the app's own quotes and opens them again.
+     * one with a quote on one side (my dogs' toys, the 'new arrivals'), count(*), and the 1=1 that WordPress starts its
+     * conditions with. Beside quotes no operator may stand: 'or 1 or' closes the app's own quotes and opens them again.
      */
     private const EVERYDAY_PIECE = '/^(?:\(?([\'"`])' . self::NO_OPERATOR . '[\w .:@\x80-\xFF]+\1\)?'
-        . '|[\'"`]?' . self::NO_OPERATOR . '[\w\x80-\xFF]+[\'"`]?|(?:count|max|min|sum|avg|now|lower|upper|date|coalesce)\((?:\w*|\*)\))$/Dis';
+        . '|[\'"`]?' . self::NO_OPERATOR . '[\w\x80-\xFF]+[\'"`]?|(?:count|max|min|sum|avg|now|lower|upper|date|coalesce)\((?:\w*|\*)\)|(?:where )?1=1)$/Dis';
     /** Path parameters start this early at the latest. */
     private const MOST_SEGMENTS = 32;
 
@@ -64,6 +66,7 @@ final class Inputs
     /** @var array<int|string, int> the texts taken apart, and how far inside another text they were */
     private array $read = [];
     private int $bytes = 0;
+    private int $spelled = 0;
     private int $kept = 0;
     private string $overflow = '';
 
@@ -279,6 +282,8 @@ final class Inputs
                 }
             }
             yield from Rewritten::spaced($reading);
+            $this->spelled += Rewritten::isSpelled($reading) ? 1 : 0;
+            yield from Rewritten::kept($reading, $this->spelled <= self::MOST_SPELLED);
         }
     }
 
@@ -364,6 +369,8 @@ final class Inputs
                 yield $form;
             }
             yield from Rewritten::spaced($reading);
+            $this->spelled += Rewritten::isSpelled($reading) ? 1 : 0;
+            yield from Rewritten::kept($reading, $this->spelled <= self::MOST_SPELLED);
         }
     }
 

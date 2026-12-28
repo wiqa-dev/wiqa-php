@@ -21,6 +21,7 @@ use Wiqa\Wiqa;
 final class OrdinaryTest extends TestCase
 {
     private const STATEMENTS = [
+        "SELECT wp_posts.* FROM wp_posts WHERE 1=1  AND wp_posts.post_name = 'x' ORDER BY wp_posts.post_date DESC",
         "select id, name from products where id=5 and state = 'new' order by name limit 10",
         "SELECT * FROM products WHERE state = 'new' AND kind IN ('dogs','cats') AND gone IS NOT NULL ORDER BY id LIMIT 10 OFFSET 20",
         'INSERT INTO places (lat,lng) VALUES (30.04,31.23)',
@@ -32,6 +33,7 @@ final class OrdinaryTest extends TestCase
         "select * from people where name like '%new arrivals%' and (a = 1 or b = 2)",
     ];
     private const TEXTS = [
+        'it is written as WHERE 1=1, then AND',
         "the 'new arrivals' section", "my dogs' toys", "I'm looking for 'dogs' and 'cats'", 'is not null', 'IS NULL', 'order by', 'Limit 1',
         'great shoes, limit 10', '30.04, 31.23', '<p>-</p>', '<b>new</b> - only today', 'a - b', 'x = 5', 
         '(a = 1 or b = 2)?', 'select a colour', 'please select from the list where possible', 'price > 100', '50% off - today only; hurry', "rock 'n' roll", 'AT&T',

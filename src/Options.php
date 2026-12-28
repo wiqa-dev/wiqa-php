@@ -57,6 +57,7 @@ final readonly class Options
         array $internalHosts = [],
         array $htmlFields = [],
         array $paths = [],
+        public bool $nativeCalls = true,
         ?string $stateDir = null,
     ) {
         self::oneOf('mode', $mode, self::MODES);
@@ -95,7 +96,7 @@ final readonly class Options
         return match ($name) {
             'banAfter', 'trustedProxies', 'loginLimit' => self::number($name, $value, FILTER_VALIDATE_INT),
             'banMinutes', 'loginMinutes' => self::number($name, $value, FILTER_VALIDATE_FLOAT),
-            'hideErrors' => filter_var($value, FILTER_VALIDATE_BOOL),
+            'hideErrors', 'nativeCalls' => filter_var($value, FILTER_VALIDATE_BOOL),
             default => $value,
         };
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Wiqa\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Wiqa\Blocked;
 use Wiqa\Facts;
@@ -54,6 +55,32 @@ final class GuardTest extends TestCase
         self::assertCount(2, $this->log);
         self::assertStringContainsString("wiqa block sql-injection /a?b sql.mysql op=structure-change ip=10.0.0.9 ref={$visit->reference()}", $this->log[1]);
         self::assertStringNotContainsString('1=1', implode('', $this->log));
+    }
+
+    /** @return iterable<string, array{string, string}> what was sent, and what the app made of it */
+    public static function changed(): iterable
+    {
+        yield 'another alef' => ["\u{623}\u{62d}\u{645}\u{62f}' or '1'='1", "\u{627}\u{62d}\u{645}\u{62f}' or '1'='1"];
+        yield 'other Arabic letters in the attack too' => ["x' or '\u{623}\u{649}\u{629}'='\u{627}", "x' or '\u{627}\u{64a}\u{647}'='\u{627}"];
+        yield 'no Arabic vowels' => ["\u{645}\u{64f}\u{62d}' or '\u{645}\u{64f}'='\u{645}", "\u{645}\u{62d}' or '\u{645}'='\u{645}"];
+        yield 'Arabic digits as Latin ones' => ["x' or \u{661}=\u{661}", "x' or 1=1"];
+        yield 'full width signs as usual ones' => ["x\u{ff07} or \u{ff11}=1", "x' or 1=1"];
+        yield 'a curly quote as a straight one' => ["x\u{2019} or 1=1", "x' or 1=1"];
+        yield 'no accents' => ["jos\u{e9}' or '\u{e9}'='e", "jose' or 'e'='e"];
+        yield 'another name before it' => ["a.b_c' or 1=1", "a b c' or 1=1"];
+        yield 'no zeros in front' => ["0100' or 1=1", "100' or 1=1"];
+        yield 'cut at a length' => ["x' or 1=1 or 'abc'='abcdefgh", "x' or 1=1 or 'abc'='"];
+        yield 'cut after a comment' => ["x' or 1=1 -- and more", "x' or 1=1 -- an"];
+        yield 'turned around' => [" -- 1=1 ro 'x", "x' or 1=1 -- "];
+    }
+
+    #[DataProvider('changed')]
+    public function testAnAttackTheAppChangedIsStillFound(string $sent, string $used): void
+    {
+        $this->visit('block', $sent);
+        self::assertTrue(self::stops("select * from t where a = '$used'"));
+        $this->visit('block', 'red dress');
+        self::assertFalse(self::stops("select * from t where a = '$used'"));
     }
 
     public function testOutsideARequestNothingIsJudged(): void

@@ -56,12 +56,16 @@ final class Door
      * it is taken back when it did not fail.
      *
      * @param bool|null $worked null when the answer does not tell
+     * @param bool $mistake could the answer be about another field of the form?
      */
-    public static function countLogin(Visit $visit, ?bool $worked): void
+    public static function countLogin(Visit $visit, ?bool $worked, bool $mistake = false): void
     {
         $counts = self::logins($visit);
         if ($counts === []) {
             return;
+        }
+        if ($mistake) {
+            $counts = self::withoutCorrections($visit, $counts);
         }
         if (self::locks($visit)) {
             // a request that names several accounts does not say whose login worked
@@ -80,6 +84,32 @@ final class Door
         if ($locked) {
             $visit->note(new Finding('brute-force', $visit->facts->path, $visit->blocks() ? 'login-locked' : 'would-lock-login'));
         }
+    }
+
+    /**
+     * Secrets that were tried on an account before are a form that is being corrected: no guess at that account, only one more
+     * for the address.
+     *
+     * @param list<array{Counts, string}> $counts
+     * @return list<array{Counts, string}>
+     */
+    private static function withoutCorrections(Visit $visit, array $counts): array
+    {
+        $mark = Login::mark($visit->facts, Login::accounts($visit->facts) ?? [], $visit->wiqa->store->secret());
+        if ($mark === '') {
+            return $counts;
+        }
+        $tried = new Counts($visit->wiqa->store, 'form mistake', 1, $visit->wiqa->options->loginMinutes);
+        return array_values(array_filter($counts, static function (array $one) use ($visit, $tried, $mark): bool {
+            [$count, $name] = $one;
+            if ($count->what !== self::ONE || $tried->strike("$name $mark")) {
+                return true;
+            }
+            if (self::locks($visit)) {
+                $count->takeBack($name, false);
+            }
+            return false;
+        }));
     }
 
     /** Counts this login before it is tried. The seconds until the next one may be, or 0. */

@@ -83,6 +83,25 @@ final class Store
         return ($this->change($name, static fn (array $entry): array => [$entry[0] + 1, $now, 0, $now + $seconds])[0] ?? 0) === 1;
     }
 
+    /** Random bytes that stay the same for this folder, or '' when nothing can be kept. */
+    public function secret(): string
+    {
+        $handle = $this->open($this->dir . DIRECTORY_SEPARATOR . 'secret', 'c+b');
+        if ($handle === null) {
+            return '';
+        }
+        flock($handle, LOCK_EX);
+        $secret = (string) stream_get_contents($handle);
+        if (strlen($secret) !== 32) {
+            $secret = random_bytes(32);
+            ftruncate($handle, 0);
+            rewind($handle);
+            $secret = fwrite($handle, $secret) === 32 ? $secret : '';
+        }
+        fclose($handle);
+        return $secret;
+    }
+
     /** @return array{string, string} the file, and the mark of the line in it */
     private function place(string $name): array
     {

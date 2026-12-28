@@ -13,6 +13,11 @@ final class Rewritten
 {
     /** Bytes in the longest text that an app makes a file name, an address or a search out of. */
     private const LONGEST_NAME = 512;
+    /** The same for a text that is spelled in other ways. */
+    private const LONGEST_SPELLED = 4096;
+    /** Where apps cut a text: the sizes of columns, titles and messages, in letters. */
+    private const CUTS = [10, 15, 16, 20, 25, 30, 32, 40, 50, 60, 64, 70, 80, 100, 120, 128, 140, 150, 160, 180, 191, 200, 250, 255, 256, 300, 500, 512, 1000, 1024];
+    private const MOST_CUT = 4096;
     private const W = '[\w\x80-\xFF]';
     /** Between the app's own quotes these join a text to the statement. */
     private const OPERATORS = 'or|and|xor|not|is|in|i?like|rlike|regexp|glob|match|between|div|mod|collate';
@@ -41,6 +46,81 @@ final class Rewritten
                 yield implode($between, $words);
             }
         }
+    }
+
+    /**
+     * What stays of an attack when the app changes the name before it, cuts the text, or stores it in another spelling.
+     *
+     * @param bool $every in every spelling, or only in the one with all changes
+     * @return iterable<string> none empty
+     */
+    public static function kept(string $text, bool $every): iterable
+    {
+        $tails = [ltrim($text, '0@+$')];
+        if ($tails[0] === $text || preg_match('/^\w/', $tails[0]) !== 1) {
+            $tails = [];
+        }
+        $part = self::fromTheQuote($text);
+        // "a 'b'": a whole string of its own does nothing
+        if ($part !== '' && strpos($part, $part[0], 1) !== strlen($part) - 1) {
+            $tails[] = $part;
+        }
+        $part = $part === '' ? $tails[0] ?? $text : $part;
+        if (preg_match('~^.*?(?:--|#|/\*)~s', $part, $until) === 1) {
+            $tails[] = $until[0];
+        }
+        $quoted = strpbrk($text, '\'"`') !== false;
+        $letters = preg_match_all('/./us', substr($text, 0, self::MOST_CUT), $all) > 0 ? $all[0] : [];
+        if ($quoted && strlen($text) <= self::LONGEST_SPELLED && $letters !== []) {
+            $tails[] = implode('', array_reverse($letters));
+        }
+        foreach (self::CUTS as $most) {
+            if (count($letters) <= $most) {
+                break;
+            }
+            $cut = implode('', array_slice($letters, 0, $most));
+            $tails[] = self::fromTheQuote($cut);
+            // "a > file", but not "price < 100 and"
+            if (preg_match('/[;|&`$]|[<>]\s*+[^\s\d=<>]/', $cut) === 1 && self::runs($cut)) {
+                $tails[] = $cut; // without a quote it is a piece of a statement that people may write too: "(a = 1 or"
+            }
+        }
+        foreach ([...$tails, ...self::spellings($text, $every)] as $form) {
+            $form = trim($form);
+            if ($form !== '' && $form !== $text && self::acts($form)) {
+                yield $form;
+            }
+        }
+    }
+
+    /** Is it one of the texts that kept() spells in other ways? */
+    public static function isSpelled(string $text): bool
+    {
+        return preg_match('/[\x80-\xFF]/', $text) === 1 && strlen($text) <= self::LONGEST_SPELLED && self::acts(strtr($text, Spelling::ascii()));
+    }
+
+    private static function fromTheQuote(string $text): string
+    {
+        return (string) strpbrk($text, '\'"`');
+    }
+
+    /** @return list<string> */
+    private static function spellings(string $text, bool $every): array
+    {
+        if (!self::isSpelled($text)) {
+            return [];
+        }
+        $all = [$text];
+        foreach (Spelling::changes() as $change) {
+            foreach ($all as $spelling) {
+                $changed = strtr($spelling, $change);
+                if (!in_array($changed, $all, true)) {
+                    $all[] = $changed;
+                }
+            }
+        }
+        $all = $every ? array_slice($all, 1) : [end($all)];
+        return [...$all, ...array_map(self::fromTheQuote(...), $all)];
     }
 
     private static function acts(string $text): bool
