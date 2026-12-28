@@ -21,13 +21,13 @@ final readonly class SentFile
     ) {
     }
 
-    /** @return resource|null */
+    /** @return resource|null null too when the file is gone by now: that is no reason to stop the page */
     public function stream(): mixed
     {
         if ($this->open !== null) {
             return ($this->open)();
         }
-        $stream = $this->path === null || !is_file($this->path) ? false : fopen($this->path, 'rb');
+        $stream = $this->path === null || !is_file($this->path) ? false : @fopen($this->path, 'rb');
         return $stream === false ? null : $stream;
     }
 }

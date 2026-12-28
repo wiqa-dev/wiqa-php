@@ -264,6 +264,10 @@ final class DoorTest extends TestCase
         fwrite($stream, 'password[$ne]=1');
         rewind($stream);
         yield 'a form sent with PUT' => [new Facts(...Facts::rest([], 'application/x-www-form-urlencoded', $stream), method: 'PUT', body: []), 'nosql-operator'];
+        $stream = fopen('php://memory', 'w+b');
+        fwrite($stream, "a=\0&password[\$ne]=1");
+        rewind($stream);
+        yield 'a form with NUL, which PHP 8.6 does not read' => [new Facts(...Facts::rest([], 'application/x-www-form-urlencoded', $stream), method: 'PUT', body: []), 'nosql-operator'];
     }
 
     #[DataProvider('mislabelled')]
@@ -338,5 +342,46 @@ final class DoorTest extends TestCase
         self::assertNull($this->send(new Facts(peer: '203.0.113.9'), ['banAfter' => 1]));
         self::assertNotEmpty(preg_grep('/cannot write in/', $this->log));
         unlink($this->dir);
+    }
+
+    public function testNamesThatNoHostCanHaveStopNothing(): void
+    {
+        foreach (["a\0b.invalid", "\u{AD}", "\u{200B}", str_repeat('a', 300) . '.invalid'] as $host) {
+            $answer = $this->send(new Facts(query: ['url' => "http://$host/"]), [], null, static function () use ($host): void {
+                Wiqa::url("http://$host/");
+            });
+            self::assertNull($answer);
+        }
+    }
+
+    public function testAFileThatCannotBeOpenedStopsNothing(): void
+    {
+        // the system says it is there, and it is gone or closed to us when it is opened
+        $gone = new class () {
+            public mixed $context = null;
+
+            /** @return array<string, int> */
+            public function url_stat(string $path, int $flags): array
+            {
+                return ['mode' => 0100644, 'size' => 1];
+            }
+
+            public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
+            {
+                return false;
+            }
+        };
+        stream_wrapper_register('wiqagone', $gone::class);
+        // Laravel and Symfony turn a warning into an error page; PHPUnit lets PHP keep quiet about some
+        $level = error_reporting(E_ALL);
+        set_error_handler(static fn (int $level, string $text): bool => (error_reporting() & $level) !== 0 && throw new \ErrorException($text));
+        try {
+            self::assertTrue(is_file('wiqagone://a.png'));
+            self::assertNull((new SentFile('file', 'a.png', 'image/png', 'wiqagone://a.png'))->stream());
+        } finally {
+            restore_error_handler();
+            error_reporting($level);
+            stream_wrapper_unregister('wiqagone');
+        }
     }
 }

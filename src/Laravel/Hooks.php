@@ -66,7 +66,7 @@ final class Hooks
         // Blade::render() writes the text it is given into a view of its own
         $watch = static fn (object $views) => $views->creator('__components::*', static function (object $view): void {
             if (Visit::current() !== null && is_file($view->getPath())) {
-                TemplateGuard::check((string) file_get_contents($view->getPath()), 'blade');
+                TemplateGuard::check((string) @file_get_contents($view->getPath()), 'blade');
             }
         });
         $app->afterResolving('view', $watch);

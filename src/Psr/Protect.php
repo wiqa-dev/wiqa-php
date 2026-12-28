@@ -145,7 +145,7 @@ final class Protect implements MiddlewareInterface
         $stream = $file->getStream();
         $path = $stream->getMetadata('uri');
         if (is_string($path) && is_file($path)) {
-            return fopen($path, 'rb') ?: null;
+            return @fopen($path, 'rb') ?: null;
         }
         $copy = fopen('php://temp', 'w+b');
         $stream->rewind();

@@ -251,15 +251,25 @@ SQL is read by the rules of the server it goes to: MySQL and MariaDB, PostgreSQL
 - **التقرير الشهري بالعربي**: شغّل `eventsFile`، وآخر الشهر اكتب `vendor/bin/wiqa report` ومعاه اسم الملف.
 - **اللي مش بتغطيه** مكتوب كله فوق تحت «Not covered».
 
+لو لقيت ثغرة في وِقاء نفسها، شوف [SECURITY.md](SECURITY.md).
+
 </div>
+
+## Security
+
+Found a way past Wiqa? Please report it privately. See [SECURITY.md](SECURITY.md).
 
 ## Tests
 
-`vendor/bin/phpunit` runs 391 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for this version:
+`vendor/bin/phpunit` runs 443 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for this version:
 
-- all of them on PHP 8.2 with Laravel 12, on PHP 8.3, 8.4 and 8.5 with Laravel 13, and, those for PSR-15 and Symfony aside, on PHP 8.2 with Laravel 11. Composer no longer installs Laravel 11 by itself, because of its open security advisories;
+- all of them on PHP 8.2 with Laravel 12, on PHP 8.3, 8.4 and 8.5 with Laravel 13, those without a framework on PHP 8.6, and, those for PSR-15 and Symfony aside, on PHP 8.2 with Laravel 11. Composer no longer installs Laravel 11 by itself, because of its open security advisories;
 - one shop on Laravel 13 with 24 attacks and 164 ordinary visits, on SQLite, MySQL and PostgreSQL: each attack works without Wiqa, none works in block mode, and every ordinary answer is the same with and without it;
 - small apps asked over HTTP without Wiqa, in monitor and in block mode: PHP without a framework, Slim 4, Symfony 6.4, 7.4 and 8.2, with Doctrine DBAL 3 and 4. The one without a framework and Symfony also on MySQL and PostgreSQL through `pdo` and, in Symfony, `mysqli` and `pgsql`;
+- BookStack 26.12, a large Laravel app, its own 1,721 tests run with and without Wiqa in block mode: no ordinary request is refused. What changed is that scripts, `javascript:` links and disguised PHP files that its tests send are refused before the app cleans them, and that error pages no longer show the code;
+- WordPress 6.9: 26 pages and forms, with the editor and the settings, are the same with and without Wiqa; attacks on a plugin with holes are refused;
+- a shop with holes on purpose: 116 attacks that work without Wiqa, all refused, and 131 harmless requests, all the same;
+- 84 pages that fail in odd ways (out of memory, endless output, broken JSON, a folder nobody can write to): Wiqa stops none that worked, but for JSON nested 400 levels deep, which it refuses;
 - the package installed in an empty Laravel app (`tests/smoke/laravel.sh`);
 - the rules compared with the Wiqa engine on 400,000 random statements and 50,000 cases for each other check, and with what it says an app may make of a text (spaces taken out, one line or word of it, decoded again): 280 of 600,604 forms of random texts are not looked for here, and those we read are broken pieces that do nothing;
 - 84,313 Arabic texts, each in 6 statements built by hand: none refused.

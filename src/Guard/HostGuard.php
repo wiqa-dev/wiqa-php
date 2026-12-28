@@ -153,7 +153,10 @@ final class HostGuard
         if ($found !== []) {
             return $found;
         }
-        $found = gethostbynamel($plain) ?: [];
+        if ($plain === '' || str_contains($plain, "\0")) {
+            return []; // no name of a host, and an error in newer versions of PHP
+        }
+        $found = @gethostbynamel($plain) ?: [];
         foreach (@dns_get_record($plain, DNS_AAAA) ?: [] as $record) {
             $found[] = $record['ipv6'];
         }
@@ -172,6 +175,6 @@ final class HostGuard
             return $code >= 0xF01 && $code <= 0xF5E ? chr($code - 0xEE0) : $found[0];
         }, $host);
         $host = strtolower(str_replace(["\u{3002}", "\u{FF61}", "\u{AD}", "\u{200B}", "\u{2060}"], ['.', '.', '', '', ''], $host));
-        return function_exists('idn_to_ascii') ? (idn_to_ascii($host) ?: $host) : $host;
+        return $host !== '' && function_exists('idn_to_ascii') ? (idn_to_ascii($host) ?: $host) : $host;
     }
 }
