@@ -55,6 +55,22 @@ final class Shop
         return "own $name";
     }
 
+    public function made(string $text, array $options = []): mixed
+    {
+        return unserialize($text, $options);
+    }
+
+    /** @return list<string> */
+    public function hashed(string $password): array
+    {
+        return [md5($password), sha1("salt$password"), hash('md5', $password), hash('sha256', $password)];
+    }
+
+    public function signed(string $data, string $key): string
+    {
+        return hash_hmac('sha256', $data, $key);
+    }
+
     public function own(): string
     {
         return $this->file('../../etc/passwd');

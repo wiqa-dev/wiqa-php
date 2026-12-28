@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Wiqa\Blocked;
 use Wiqa\Facts;
 use Wiqa\Native\Watch;
+use Wiqa\SentFile;
 use Wiqa\Tests\Fixtures\Native\Own\Runner;
 use Wiqa\Tests\Fixtures\Native\Shop;
 use Wiqa\Tests\Fixtures\Native\Told\Reader;
@@ -23,10 +24,15 @@ final class NativeTest extends TestCase
 
     /** @var list<string> */
     private array $log = [];
+    private ?string $dir = null;
 
     protected function tearDown(): void
     {
         Visit::end();
+        if ($this->dir !== null && is_dir($this->dir)) {
+            array_map(unlink(...), glob("$this->dir/{,.}[!.]*", GLOB_BRACE) ?: []);
+            @rmdir($this->dir);
+        }
     }
 
     private function shop(string $mode, string ...$sent): Shop
@@ -97,6 +103,90 @@ final class NativeTest extends TestCase
         $server->stop();
         $this->expectException(Blocked::class);
         (new Reader())->ran('echo a & echo b');
+    }
+
+    /** @return iterable<string, array{Facts, string}> what was sent, and the text that is read */
+    public static function objects(): iterable
+    {
+        $object = 'O:' . strlen(Shop::class) . ':"' . Shop::class . '":0:{}'; // not made here: the class would be loaded before anyone watches
+        $private = "O:3:\"Abc\":1:{s:6:\"\0Abc\0x\";i:1;}";
+        yield 'as sent' => [new Facts(query: ['d' => $object]), $object];
+        yield 'with private fields' => [new Facts(body: ['d' => base64_encode($private)]), $private];
+        yield 'a part of a cookie' => [new Facts(cookies: ['d' => "1|$object|x"]), $object];
+        yield 'hex' => [new Facts(body: ['a' => ['d' => bin2hex($object)]]), $object];
+        yield 'base64 twice' => [new Facts(body: ['d' => base64_encode(base64_encode($object))]), $object];
+        yield 'compressed' => [new Facts(body: ['d' => base64_encode((string) gzcompress($object))]), $object];
+        yield 'a file' => [new Facts(files: [self::sentFile("$object\n")]), $object];
+    }
+
+    private static function sentFile(string $text): SentFile
+    {
+        return new SentFile('f', 'a.txt', 'text/plain', null, static function () use ($text): mixed {
+            $stream = fopen('php://memory', 'w+b');
+            fwrite($stream, $text);
+            rewind($stream);
+            return $stream;
+        });
+    }
+
+    private function visited(string $mode, Facts $facts): Shop
+    {
+        Visit::end();
+        $this->dir ??= sys_get_temp_dir() . '/wiqa-native-' . bin2hex(random_bytes(6)); // what is said once a day is said anew
+        (new Wiqa(['mode' => $mode, 'stateDir' => $this->dir], function (string $line): void {
+            $this->log[] = $line;
+        }))->begin(static fn (): Facts => $facts);
+        return new Shop();
+    }
+
+    #[DataProvider('objects')]
+    public function testObjectsTheVisitorSentAreNotMade(Facts $facts, string $text): void
+    {
+        self::assertNotFalse($this->visited('monitor', $facts)->made($text));
+        self::assertStringContainsString('unsafe-deserialization / unserialize', implode("\n", $this->log));
+        $shop = $this->visited('block', $facts);
+        self::assertInstanceOf(\__PHP_Incomplete_Class::class, $shop->made($text, ['allowed_classes' => false])); // the app says that none is made
+        $this->expectException(Blocked::class);
+        $shop->made($text);
+    }
+
+    public function testTheAppsOwnTextsAreRead(): void
+    {
+        $shop = $this->visited('block', new Facts(body: ['name' => 'محمد', 'list' => serialize(['a' => 1])]));
+        self::assertEquals(new Shop(), $shop->made(serialize(new Shop())));
+        self::assertSame(['a' => 1], $shop->made(serialize(['a' => 1])));
+        Visit::end();
+        self::assertEquals(new Shop(), (new Shop())->made(serialize(new Shop()))); // outside a request
+        self::assertSame([], $this->log);
+    }
+
+    public function testAPasswordKeptInAFastHashIsLogged(): void
+    {
+        $shop = $this->visited('block', new Facts(body: ['email' => 'a@b.c', 'password' => 'my cat 7', 'otp' => '123456']));
+        self::assertSame([md5('my cat 7'), sha1('saltmy cat 7'), hash('md5', 'my cat 7'), hash('sha256', 'my cat 7')], $shop->hashed('my cat 7'));
+        self::assertCount(2, $this->log); // md5 and sha1, each once
+        self::assertStringContainsString('weak-password-hash', $this->log[0]);
+        self::assertStringNotContainsString('my cat 7', implode($this->log));
+        $this->log = [];
+        $shop->hashed('123456');
+        $shop->hashed('/report.pdf');
+        self::assertSame([], $this->log);
+    }
+
+    public function testATokenSignedWithAKeyPeopleGuessIsLogged(): void
+    {
+        $token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOjF9';
+        $shop = $this->visited('block', new Facts());
+        self::assertSame(hash_hmac('sha256', $token, 'secret'), $shop->signed($token, 'secret'));
+        $shop->signed($token, 'a-short-one-9');
+        self::assertCount(2, $this->log);
+        self::assertStringContainsString('jwt-misuse', $this->log[0]);
+        self::assertStringContainsString('well-known-secret', $this->log[0]);
+        self::assertStringContainsString('short-secret', $this->log[1]);
+        self::assertStringNotContainsString('a-short-one-9', implode($this->log));
+        $shop->signed($token, str_repeat('k9', 16));
+        $shop->signed('a webhook of a shop', 'secret');
+        self::assertCount(2, $this->log);
     }
 
     public function testFunctionsTheAppDeclaresItselfStayItsOwn(): void

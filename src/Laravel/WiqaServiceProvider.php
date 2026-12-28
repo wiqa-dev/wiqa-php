@@ -10,6 +10,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Routing\Events\RouteMatched;
 use Illuminate\Support\ServiceProvider;
+use Wiqa\Guard\WeaknessGuard;
 use Wiqa\Visit;
 use Wiqa\Wiqa;
 
@@ -38,6 +39,13 @@ final class WiqaServiceProvider extends ServiceProvider
         $events = $this->app['events'];
         // what a parameter took from the path, however the route cut it
         $events->listen(RouteMatched::class, static fn (RouteMatched $event) => Visit::current()?->add($event->route->parameters()));
+        // the key of tymon/jwt-auth and php-open-source-saver/jwt-auth, which sign inside their own package
+        $events->listen(RouteMatched::class, static function (): void {
+            [$key, $algorithm] = [config('jwt.secret'), config('jwt.algo')];
+            if (is_string($key) && $key !== '') {
+                WeaknessGuard::tokenKey($key, is_string($algorithm) ? $algorithm : 'HS256', 'config.jwt.secret');
+            }
+        });
         // a form that fails answers 302 or 422, and one that works 302 as well: Laravel says which it was
         $events->listen([Failed::class, Login::class], static function (object $event): void {
             $visit = Visit::current();

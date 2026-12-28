@@ -8,6 +8,7 @@ use Wiqa\Engine\Detect;
 use Wiqa\Engine\Upload;
 use Wiqa\Facts;
 use Wiqa\Finding;
+use Wiqa\SentFile;
 
 /**
  * What is judged before the app sees the request: orders of MongoDB ("$ne") where a value belongs, patterns that stall a search,
@@ -19,6 +20,13 @@ final class Scan
     private const MOST_DEPTH = 256;
     private const MOST_VALUES = 500_000;
     private const MOST_FILES_REPORTED = 20;
+    private const PIECE = 1_048_576;
+    private const LONGEST_DECLARATIONS = 4_194_304;
+    /** It names the encoding. */
+    private const FIRST_LINE = '/^\s*+<\?xml[^>]{0,240}/';
+    private const MARK_OF_ORDER = "\xEF\xBB\xBF\xFE\xFF";
+    /** <!DOCTYPE a SYSTEM "x" [ declarations ]> with what stands in quotes, comments and instructions taken whole. */
+    private const DOCUMENT_TYPE = '~^<!DOCTYPE(?:[^\[>"\']++|"[^"]*+"|\'[^\']*+\')*+(?:>|\[(?:<!--(?:[^-]++|-(?!->))*+-->|<\?(?:[^?]++|\?(?!>))*+\?>|[^\]"\'<]++|"[^"]*+"|\'[^\']*+\'|<(?!!--|\?))*+\]\s*+>)~s';
     /** These start with "$" but do nothing in a filter: JSON Schema, and typed values as MongoDB writes them. */
     private const SCHEMA = ['$schema', '$ref', '$id', '$anchor', '$defs', '$comment', '$vocabulary', '$dynamicRef', '$dynamicAnchor',
         '$oid', '$date', '$numberLong', '$numberInt', '$numberDouble', '$numberDecimal', '$binary', '$uuid', '$timestamp', '$minKey', '$maxKey', '$symbol'];
@@ -26,7 +34,7 @@ final class Scan
     private const ODATA = ['$filter', '$select', '$top', '$skip', '$orderby', '$count', '$expand', '$format', '$search'];
     private const BRACKET = '/\[\s*(\$[A-Za-z]+)\s*\]/';
     /** serialize() of an object, alone or inside an array. unserialize() runs its __wakeup() and __destruct(). */
-    private const OBJECT = '/^\s*(?:[OC]:\+?\d+:"|a:\+?\d+:\{(?s:.*)[;{][OC]:\+?\d+:")/';
+    public const OBJECT = '/^\s*(?:[OC]:\+?\d+:"|a:\+?\d+:\{(?s:.*)[;{][OC]:\+?\d+:")/';
     /** The same in base64: what it starts with. */
     private const ENCODED_OBJECT = '/^(?:Tz|Qz|YT)[A-Za-z0-9+\/_-]{8}/';
     /** Also a declaration put together out of character references: <!ENTITY % a "<!ENT&#x49;TY ..."> */
@@ -151,6 +159,77 @@ final class Scan
             if ($detail !== null && $reported++ < self::MOST_FILES_REPORTED) {
                 $this->found[] = new Finding('malicious-upload', "body.$file->field", $detail);
             }
+            $this->xmlFile($file);
         }
+    }
+
+    /**
+     * What a file of XML declares before its first element, where alone entities can be declared. So a file is read no further
+     * than that, and one that only writes about entities passes.
+     */
+    private function xmlFile(SentFile $file): void
+    {
+        $stream = $file->stream();
+        if ($stream === null) {
+            return;
+        }
+        $text = ltrim(self::moreOf($stream), self::MARK_OF_ORDER);
+        $encoding = preg_match(self::FIRST_LINE, $text, $found) === 1 ? $found[0] : '';
+        $declared = $encoding . self::declared($stream, $text);
+        fclose($stream);
+        if (strlen($declared) > self::LONGEST_DECLARATIONS) {
+            $this->found[] = new Finding('xml-external-entity', "body.$file->field", 'external-entity');
+        } else {
+            $this->xml($declared, "body.$file->field");
+        }
+    }
+
+    /** @param resource $stream */
+    private static function moreOf(mixed $stream): string
+    {
+        return str_replace("\0", '', (string) stream_get_contents($stream, self::PIECE)); // UTF-16
+    }
+
+    /**
+     * The document type of an XML text, or '': after any length of comments, and cut when it is too long to be one.
+     *
+     * @param resource $stream what comes after $text
+     */
+    private static function declared(mixed $stream, string $text): string
+    {
+        while (true) {
+            $text = ltrim($text);
+            $end = str_starts_with($text, '<!--') ? '-->' : (str_starts_with($text, '<?') ? '?>' : '');
+            if ($end === '') {
+                if (strlen($text) >= strlen('<!DOCTYPE') || ($more = self::moreOf($stream)) === '') {
+                    break;
+                }
+                $text .= $more;
+                continue;
+            }
+            $from = strlen($end) + 1; // "<!-->" does not end what it begins
+            while (strlen($text) <= $from && ($more = self::moreOf($stream)) !== '') {
+                $text .= $more;
+            }
+            while (($at = strpos($text, $end, min($from, strlen($text)))) === false) {
+                $more = self::moreOf($stream);
+                if ($more === '') {
+                    return '';
+                }
+                $text = str_repeat(' ', $from) . substr($text, 1 - $from) . $more;
+            }
+            $text = substr($text, $at + strlen($end));
+        }
+        if (!str_starts_with($text, '<!DOCTYPE')) {
+            return '';
+        }
+        while (preg_match(self::DOCUMENT_TYPE, $text, $whole) !== 1) {
+            $more = strlen($text) > self::LONGEST_DECLARATIONS ? '' : self::moreOf($stream);
+            if ($more === '') {
+                return $text;
+            }
+            $text .= $more;
+        }
+        return $whole[0];
     }
 }

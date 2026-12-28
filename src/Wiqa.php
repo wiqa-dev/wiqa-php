@@ -7,6 +7,7 @@ namespace Wiqa;
 use Wiqa\Door\Door;
 use Wiqa\Engine\Hosts;
 use Wiqa\Guard\CommandGuard;
+use Wiqa\Guard\DataGuard;
 use Wiqa\Guard\HostGuard;
 use Wiqa\Guard\OwnerGuard;
 use Wiqa\Guard\PathGuard;
@@ -139,6 +140,13 @@ final class Wiqa
     {
         HostGuard::checkUrl($url);
         return $url;
+    }
+
+    /** Judges a text right before the app makes objects of it, and gives it back: unserialize(Wiqa::data($text)). */
+    public static function data(string $data): string
+    {
+        DataGuard::check($data);
+        return $data;
     }
 
     /**
