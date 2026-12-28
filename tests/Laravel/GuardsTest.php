@@ -35,6 +35,8 @@ final class GuardsTest extends TestCase
 
     protected function defineEnvironment($app): void
     {
+        $this->folder = sys_get_temp_dir() . '/wiqa-laravel-' . bin2hex(random_bytes(5));
+        $app['config']->set('wiqa.stateDir', "$this->folder/state"); // runs at the same time do not count each other's logins
         $app['config']->set('database.default', 'one');
         $app['config']->set('database.connections.one', ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => 'x_']);
         $app['config']->set('app.debug', true);
@@ -47,7 +49,6 @@ final class GuardsTest extends TestCase
     {
         parent::setUp();
         OwnerGuard::forget();
-        $this->folder = sys_get_temp_dir() . '/wiqa-laravel-' . bin2hex(random_bytes(5));
         File::makeDirectory("$this->folder/files", 0755, true);
         file_put_contents("$this->folder/secret.txt", 'TOP');
         file_put_contents("$this->folder/files/a.txt", 'fine');
@@ -83,7 +84,6 @@ final class GuardsTest extends TestCase
     protected function tearDown(): void
     {
         File::deleteDirectory($this->folder);
-        File::deleteDirectory(storage_path('framework/wiqa'));
         OwnerGuard::forget();
         parent::tearDown();
     }
