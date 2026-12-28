@@ -67,6 +67,28 @@ final class HostGuard
     }
 
     /**
+     * An address as the app wrote it, for whatever opens it. file_get_contents() takes files and php:// too, so what names no
+     * scheme of the network is judged as a path as well; curl takes a host without a scheme.
+     */
+    public static function checkAddress(string $address): void
+    {
+        $address = trim($address);
+        if (preg_match('~^(?:https?|wss?|ftps?)://~i', $address) !== 1) {
+            PathGuard::check($address);
+        }
+        if (preg_match('~^(?:file|php|data):~i', $address) !== 1) {
+            self::checkHost($address);
+        }
+    }
+
+    /** curl and the sockets take a host without a scheme too. */
+    public static function checkHost(string $address): void
+    {
+        $host = filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false ? $address : "[$address]";
+        self::checkUrl(str_contains($address, '://') ? $address : "http://$host");
+    }
+
+    /**
      * @param array<mixed> $services
      * @return array<string, true>
      */

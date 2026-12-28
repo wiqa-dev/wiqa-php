@@ -138,7 +138,7 @@ final class Wiqa
     /** Judges where an address leads right before the app opens it, and gives it back: file_get_contents(Wiqa::url($url)). */
     public static function url(string $url): string
     {
-        HostGuard::checkUrl($url);
+        HostGuard::checkAddress($url);
         return $url;
     }
 
