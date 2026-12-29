@@ -16,6 +16,10 @@ final class Server
 
     public static function start(string $mode): self
     {
+        // "monitor=8081 block=8082": nginx or Apache with the same page runs there already, see tests/smoke/servers.sh
+        if (preg_match("/\b$mode=(\d+)/", (string) getenv('WIQA_SERVERS'), $given) === 1) {
+            return new self(null, (int) $given[1], '');
+        }
         $socket = stream_socket_server('tcp://127.0.0.1:0');
         $port = (int) substr((string) strrchr((string) stream_socket_get_name($socket, false), ':'), 1);
         fclose($socket);
