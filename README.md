@@ -14,6 +14,14 @@ It flags user input only when it reaches a dangerous call **in a dangerous shape
 
 The checks are written in PHP and follow the same rules as the Wiqa engine that the Node and Python packages run.
 
+### New in 0.4
+
+- Secrets in links stay out of the log: a password reset, an email confirmation or an invite link is written as `/reset/***`. Name links of your own in `hidePaths`.
+- A false alarm is gone: a visitor who typed just `order` or `from` was refused in block mode when a statement had a bound value named `:order_id` or `:from`.
+- A text that begins with a new line counts as the start of a new command, and a blank at the end of a file path no longer hides it.
+
+**Updating:** `composer require wiqa/wiqa:^0.4`, then restart PHP-FPM if you use it. A `^0.3` that composer.json already names stays on 0.3. Your code stays as it is. All changes: [releases](https://github.com/wiqa-dev/wiqa-php/releases).
+
 ## Use
 
 ### Laravel (11, 12 and 13)
@@ -242,6 +250,7 @@ Each of these in detail, and the rarer ones: [LIMITS.md](https://github.com/wiqa
 - **الدوال الأصلية بتاعة PHP** زي `exec` و`file_get_contents` و`curl_init` و`mysqli_query` بتتراقب لوحدها جوه الكلاسات بتاعتك. في أي مكان تاني (صفحة من غير framework أو `routes/web.php`) حط `Wiqa::command()` أو `Wiqa::file()` أو `Wiqa::url()` أو `Wiqa::sql()` حوالين القيمة.
 - **WordPress**: انسخ `wordpress/wiqa.php` في `wp-content/mu-plugins`، والتفاصيل فوق.
 - **لو ورا Cloudflare أو nginx** لازم تعرّف الـ framework بالـ proxy، أو تحدد `clientIpHeader`، وإلا كل الطلبات هتبان جاية من نفس العنوان.
+- **أسرار اللينكات**: لينك زي تغيير الباسورد بيتكتب في اللوج `/reset/***`. ولو عندك لينكات خاصة فيها سر، سمّيها في `hidePaths`.
 - **صفحة واحدة فيها مشكلة؟** استخدم `paths`، وسمّي الفحص اللي عايز توقفه فيها بس.
 - **بيانات حد تاني** (IDOR): قولها مين المستخدم بـ `Wiqa::setUser($user->id)` ومين صاحب السجل بـ `Wiqa::ownedBy('orders', 'user_id')`.
 - **التقرير الشهري بالعربي**: شغّل `eventsFile`، وآخر الشهر اكتب `vendor/bin/wiqa report` ومعاه اسم الملف.
@@ -257,7 +266,14 @@ Found a way past Wiqa? Please report it privately. See [SECURITY.md](SECURITY.md
 
 ## Tests
 
-`vendor/bin/phpunit` runs 461 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for 0.3.0:
+`vendor/bin/phpunit` runs 510 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for 0.4.0:
+
+- all of them, on PHP 8.2 to 8.6, and those for the database servers on MySQL and PostgreSQL;
+- a page without a framework behind nginx with PHP-FPM, Apache with PHP-FPM and Apache with its own PHP module (`tests/smoke/servers.sh`);
+- 381,791 attacks and ordinary texts from public collections, compared with 0.3.0: 328 answers changed, all of them attacks on file paths that are refused now;
+- 84,244 Arabic texts: none refused.
+
+Run for 0.3.0 and not again:
 
 - all of them: on PHP 8.2 with Laravel 11 and 12, on PHP 8.3, 8.4, 8.5 and 8.6 with Laravel 13, and those for the database servers on PHP 8.4. Composer no longer installs Laravel 11 by itself, because of its open security advisories;
 - a new Laravel 13 app on PHP 8.4, 8.5 and 8.6 and a page without a framework on PHP 8.2, 8.3, 8.4 and 8.6, asked over HTTP: 18 attacks, 13 of them sent both ways (GET and POST), all answered as before in monitor mode and refused in block mode, and none of the ordinary texts, forms and files is;
@@ -277,7 +293,7 @@ Run for 0.2.0 and not again:
 
 Large requests take longer, measured on a Windows desktop computer with PHP 8.4: a text of 200,000 characters took 0.1 s, a request with 20,000 values 0.8 s, 1 MB of HTML up to 1.4 s.
 
-The servers were PHP's own and, for the app without a framework, `php-cgi` over FastCGI. Not tried: PHP-FPM behind nginx, Apache, Octane, FrankenPHP and RoadRunner.
+Not tried: Octane, FrankenPHP and RoadRunner.
 
 ## License
 
