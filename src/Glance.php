@@ -30,6 +30,7 @@ final class Glance extends Sent
      * with what is beside it. SqlGuard leaves out signs alone, and one word alone changes nothing.
      */
     private const PAIR = '~(?=([^\s()=<>*?,.]\s*+[()=<>*?,.;]|[()=<>*?,.]\s*+[^\s()=<>*?,.]|["\'`]\s++[^\s]|[^\s]\s++["\'`]'
+        . '|["\'`](?:' . self::WORDS . ')|(?:' . self::WORDS . ')["\'`]'
         . '|(?:' . self::KEYWORDS . ')(?!\w)\s*+\S|\S\s*+(?<!\w)(?:' . self::KEYWORDS . ')))~';
     /** Arabic letters stay Arabic in every spelling: a form that holds one is in no plain statement. */
     private const ARABIC = '/\xD8[\xA7-\xBF]|\xD9[\x81-\x88]/';
@@ -135,17 +136,26 @@ final class Glance extends Sent
     private function essence(): string|false
     {
         $readings = [self::MARK . implode(self::MARK, $this->sent) . self::MARK];
-        if (strlen($readings[0]) > self::MOST_BYTES || substr_count($readings[0], '[') + substr_count($readings[0], '{') > self::MOST_NESTED) {
+        if (strlen($readings[0]) > self::MOST_BYTES) {
             return false;
         }
-        for ($i = 0, $level = 0; $level < self::MOST_DECODING; $level++) {
-            for ($end = count($readings); $i < $end; $i++) {
-                if (strpbrk($readings[$i], '%+') !== false) {
-                    $readings[] = urldecode($readings[$i]);
-                }
-                if (str_contains($readings[$i], '&')) {
-                    $readings[] = html_entity_decode($readings[$i], ENT_QUOTES | ENT_HTML5);
-                }
+        for ($first = 0, $level = 0; $level < self::MOST_DECODING; $level++) {
+            $end = count($readings);
+            foreach (array_slice($readings, $first) as $reading) {
+                array_push($readings, ...self::unescaped($reading));
+            }
+            $first = $end;
+        }
+        $nested = 0;
+        foreach ($readings as $reading) {
+            $nested = max($nested, substr_count($reading, '[') + substr_count($reading, '{'));
+        }
+        if ($nested > self::MOST_NESTED) {
+            return false;
+        }
+        foreach ($nested > 0 ? array_slice($readings, $first) : [] as $reading) {
+            if (self::unescaped($reading) !== []) {
+                return false; // what JSON holds is decoded again
             }
         }
         $essence = '';
@@ -163,6 +173,19 @@ final class Glance extends Sent
             $essence .= strpbrk($bare, '\'"`') === false ? $bare : $bare . strrev($bare);
         }
         return $essence;
+    }
+
+    /** @return list<string> what it may have been encoded from, when that is another text */
+    private static function unescaped(string $text): array
+    {
+        $forms = [];
+        if (strpbrk($text, '%+') !== false && ($form = urldecode($text)) !== $text) {
+            $forms[] = $form;
+        }
+        if (str_contains($text, '&') && ($form = html_entity_decode($text, ENT_QUOTES | ENT_HTML5)) !== $text) {
+            $forms[] = $form;
+        }
+        return $forms;
     }
 
     /** Does anything in it decode to a text? Then that one is to be read too. */
@@ -194,8 +217,8 @@ final class Glance extends Sent
                 while (str_contains(self::BLANKS, $this->parts[$solid])) {
                     $solid--;
                 }
-                // a text is parted at its blanks too, but such a part holds none
-                if (str_contains(self::MARK . ",;|&\v\f\0", $this->parts[$solid]) || strcspn($sql, self::BLANKS, $at, $end - $at) === $end - $at) {
+                // a text is parted at its lines, and at its blanks too, but such a part holds none
+                if (str_contains(self::MARK . ",;|&\v\f\0", $this->parts[$solid]) || strpbrk(substr($this->parts, $solid, $place - $solid), "\r\n") !== false || strcspn($sql, self::BLANKS, $at, $end - $at) === $end - $at) {
                     return true;
                 }
             }

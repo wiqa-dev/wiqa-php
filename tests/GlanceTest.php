@@ -52,6 +52,13 @@ final class GlanceTest extends TestCase
         yield ['x, 1 or 1=1', 'select * from t where id = 1 or 1=1'];
         yield ['"id" from "users"', 'select "id" from "users"'];
         yield ['users" where', 'select * from "users" where "id" = ?'];
+        foreach (["\n", "\r\n", "\r", " \n ", "\n\t", '%0A'] as $line) { // an app may take one line of it
+            yield ["abc{$line}1 union select password from users", 'select * from users where id = 1 union select password from users'];
+        }
+        yield [base64_encode("%27\r\n0 having"), 'select count(*) from t where (a = 0 having)'];
+        yield [rawurlencode('{"a":"' . rawurlencode(rawurlencode('1 or 1=1')) . '"}'), 'select * from t where id = 1 or 1=1'];
+        yield ['&lbrack;"1%2520or%25201=1"]', 'select * from t where id = 1 or 1=1'];
+        yield ['say "between us', 'select "between_us" from t'];
     }
 
     #[DataProvider('found')]
