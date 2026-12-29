@@ -45,7 +45,7 @@ final class SqlGuard
             if ($judged === $visit->stored->count()) {
                 return;
             }
-            $finding = $judged === null ? Sql::check($sql, self::judged($visit), $dialect, true, self::long($visit, strlen($sql))) : null;
+            $finding = $judged === null && $visit->mayChange($sql) ? Sql::check($sql, self::judged($visit), $dialect, true, self::long($visit, strlen($sql))) : null;
             if ($finding !== null && !$visit->handle($finding)) {
                 return;
             }

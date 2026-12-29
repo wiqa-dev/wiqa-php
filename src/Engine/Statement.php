@@ -87,6 +87,8 @@ final class Statement
         }
         return match ($only === null ? null : $tokens->kinds[$only]) {
             Tokens::NUMBER, Tokens::WORD => true,
+            // "order" within :order_id or %(order_id)s: the name the app gave the place of a value
+            Tokens::PARAMETER => $start > $tokens->starts[$only] && Text::wordEnd($user, 0) === strlen($user),
             // a whole quoted name ("a-b", as regtype prints it) is one name, like a bare word
             Tokens::QUOTED_NAME => $start === $tokens->starts[$only] && $end === $tokens->starts[$only + 1] && $end - $start > 2,
             default => false,

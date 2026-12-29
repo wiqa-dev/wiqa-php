@@ -12,7 +12,7 @@ use Wiqa\Engine\Text;
  * them short would let an attacker pad the request and slip the real payload past the checks. Only absurd requests go
  * over the limits, and they are flagged as oversized-input instead of being half read.
  */
-final class Inputs
+final class Inputs extends Sent
 {
     /** Fields that hold a password or a code. */
     public const SECRET_NAME = '/(^|[_\-.])(pass(word|phrase)?|passwd|pwd|otp|pin|passcode)$|[a-z]Pass(word|phrase)$/iD';
@@ -20,7 +20,6 @@ final class Inputs
     /** Memory the texts may take, each with about so much besides its own bytes. */
     private const MOST_KEPT = 36_000_000;
     private const TEXT_BYTES = 100;
-    private const MOST_DEPTH = 256;
     /** How many times over a text is read as encoded. */
     private const MOST_DECODING = 2;
     /** Memory that JSON inside a text may take once it is parsed: about so much per list or object, and per value. */
@@ -39,7 +38,7 @@ final class Inputs
     /** Decoded bytes that hold one of these are no text. */
     private const CONTROLS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F";
     private const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-';
-    private const SHORTEST_BASE64 = 8;
+    public const SHORTEST_BASE64 = 8;
     /** Texts with the look of an attack that are spelled in every way. After them each is spelled in the last way only. */
     private const MOST_SPELLED = 1000;
     private const SHORTEST_PIECE = 3;
@@ -51,8 +50,6 @@ final class Inputs
      */
     private const EVERYDAY_PIECE = '/^(?:\(?([\'"`])' . self::NO_OPERATOR . '[\w .:@\x80-\xFF]+\1\)?'
         . '|[\'"`]?' . self::NO_OPERATOR . '[\w\x80-\xFF]+[\'"`]?|(?:count|max|min|sum|avg|now|lower|upper|date|coalesce)\((?:\w*|\*)\)|(?:where )?1=1)$/Dis';
-    /** Path parameters start this early at the latest. */
-    private const MOST_SEGMENTS = 32;
 
     /** @var list<string> */
     private array $texts = [];
@@ -74,7 +71,6 @@ final class Inputs
     private int $bytes = 0;
     private int $spelled = 0;
     private int $kept = 0;
-    private string $overflow = '';
 
     private function __construct(private readonly int $seed)
     {
@@ -85,35 +81,6 @@ final class Inputs
         $inputs = new self(random_int(0, PHP_INT_MAX));
         $inputs->add($facts);
         return $inputs;
-    }
-
-    /** More that turned out to be the user's: the parameters of the route that was found, or a request inside this one. */
-    public function add(mixed $sent): void
-    {
-        if (!$sent instanceof Facts) {
-            $this->walk($sent, 0);
-            return;
-        }
-        $this->walk($sent->query, 0);
-        $this->walk($sent->body, 0);
-        $this->walk($sent->pairs, 0);
-        $this->text($sent->text, 0);
-        $this->path($sent->path);
-        $this->text($sent->target, 0);
-        $this->walk(Facts::pairs(explode('?', $sent->target, 2)[1] ?? ''), 0);
-        $this->walk($sent->cookies, 0);
-        foreach ($sent->files as $file) {
-            $this->walk([$file->field, $file->name, $file->folders, $file->type], 0);
-        }
-        foreach ($sent->headers as $name => $value) {
-            if ($name !== 'cookie') {
-                $this->text($value, 0); // apps log the browser, the address before the proxy... and build queries from them
-            }
-            if ($name === 'authorization' && strncasecmp($value, 'basic ', 6) === 0) {
-                $this->walk(explode(':', (string) base64_decode(substr($value, 6)), 2), 0);
-            }
-        }
-        $this->overflow = $this->overflow === '' ? $sent->overflow : $this->overflow;
     }
 
     /** @return list<string> all but the long ones */
@@ -167,46 +134,17 @@ final class Inputs
         return $this->overflow;
     }
 
-    private function path(string $path): void
+    protected function number(int|float $sent): void
     {
-        $this->text(rawurldecode($path), 0);
-        $segments = explode('/', trim($path, '/'));
-        foreach ($segments as $segment) {
-            $this->text(rawurldecode($segment), 0);
-        }
-        // a parameter may take in the rest of the path, slashes and all: /page/{slug} with slug = .*
-        for ($i = 1; $i < min(count($segments) - 1, self::MOST_SEGMENTS); $i++) {
-            $this->text(rawurldecode(implode('/', array_slice($segments, $i))), 0);
-        }
-    }
-
-    private function walk(mixed $node, int $depth, int $decoded = 0): void
-    {
-        if ($this->overflow !== '') {
-            return;
-        }
-        if ($depth > self::MOST_DEPTH) {
-            $this->overflow = 'too-deep';
-        } elseif (is_string($node)) {
-            $this->text($node, $decoded);
-        } elseif (is_int($node) || is_float($node)) {
-            if ($node < 0 || is_float($node)) {
-                $this->keep((string) $node); // 5 is one number wherever it stands, and never an attack
-            } else {
-                $this->plain[] = (string) $node;
-            }
-        } elseif (is_array($node) || $node instanceof \stdClass) {
-            foreach ((array) $node as $key => $value) {
-                if (is_string($key)) {
-                    $this->text($key, $decoded);
-                }
-                $this->walk($value, $depth + 1, $decoded);
-            }
+        if ($sent < 0 || is_float($sent)) {
+            $this->keep((string) $sent); // 5 is one number wherever it stands, and never an attack
+        } else {
+            $this->plain[] = (string) $sent;
         }
     }
 
     /** A text, and what the usual functions make of it: apps tidy and decode a value before they use it. */
-    private function text(string $sent, int $decoded): void
+    protected function text(string $sent, int $decoded): void
     {
         $text = self::trimmed($sent);
         if ($text === '' || $this->overflow !== '') {
@@ -344,8 +282,14 @@ final class Inputs
         return $readings;
     }
 
-    /** @return iterable<string> */
-    private static function decoded(string $text): iterable
+    /** Does decoded() try anything on it? */
+    public static function isEncoded(string $text): bool
+    {
+        return strpbrk($text, '%+&') !== false || (strlen($text) >= self::SHORTEST_BASE64 && strspn($text, self::BASE64) >= strlen(rtrim($text, '=')));
+    }
+
+    /** @return iterable<string> what it may have been encoded from */
+    public static function decoded(string $text): iterable
     {
         if (strpbrk($text, '%+') !== false) {
             yield urldecode($text);
@@ -495,7 +439,7 @@ final class Inputs
         return ($lead !== '' && $lead < "\x80") || $lead === "\xD9" || ($lead === "\xD8" && $next !== "\x9C");
     }
 
-    private static function trimmed(string $text): string
+    public static function trimmed(string $text): string
     {
         $plain = trim($text, self::EDGE);
         if ($plain === '' || (self::isSolid($plain[0], $plain[1] ?? '') && ($plain[-1] < "\x80" || self::isSolid($plain[-2] ?? '', $plain[-1])))) {

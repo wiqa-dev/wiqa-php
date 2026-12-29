@@ -11,6 +11,10 @@ use Wiqa\Guard\HostGuard;
 /** The settings, checked once at start. Their names and meaning are those of the Node and Python versions. */
 final readonly class Options
 {
+    /** The parameters of the constructor. Asking PHP for them would cost every request more than all the settings do. */
+    private const NAMES = ['mode', 'blockMessage', 'onFinding', 'banAfter', 'banMinutes', 'banMessage', 'clientIpHeader', 'trustedProxies', 'eventsFile', 'bansFile',
+        'loginLimit', 'loginMinutes', 'hideErrors', 'crossSite', 'trustedOrigins', 'redirectHosts', 'massAssignment', 'internalHosts', 'htmlFields', 'paths',
+        'nativeCalls', 'stateDir', 'hidePaths'];
     public const MODES = ['monitor', 'block'];
     public const CROSS_SITE = ['off', 'log', 'block'];
     public const MASS_ASSIGNMENT = ['log', 'block', 'off'];
@@ -82,11 +86,10 @@ final readonly class Options
      */
     public static function from(array $options, callable $warn): self
     {
-        $names = array_map(static fn (\ReflectionParameter $one): string => $one->getName(), (new \ReflectionMethod(self::class, '__construct'))->getParameters());
         $known = [];
         foreach ($options as $name => $value) {
-            if (!in_array($name, $names, true)) {
-                $warn("wiqa: there is no option '$name', so it does nothing." . self::meant((string) $name, $names));
+            if (!in_array($name, self::NAMES, true)) {
+                $warn("wiqa: there is no option '$name', so it does nothing." . self::meant((string) $name));
             } elseif ($value !== null) {
                 $known[$name] = $name === 'onFinding' ? \Closure::fromCallable($value) : self::typed($name, $value);
             }
@@ -122,11 +125,10 @@ final readonly class Options
         }
     }
 
-    /** @param list<string> $names */
-    private static function meant(string $name, array $names): string
+    private static function meant(string $name): string
     {
         $letters = static fn (string $text): string => (string) preg_replace('/[^a-z]/', '', strtolower($text));
-        foreach ($names as $known) {
+        foreach (self::NAMES as $known) {
             if ($letters($known) === $letters($name)) {
                 return " Did you mean '$known'?";
             }

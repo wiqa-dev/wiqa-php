@@ -30,12 +30,15 @@ final class Visit
     private readonly ?array $spared;
 
     private ?Inputs $inputs = null;
+    private ?Glance $glance = null;
     private ?Finding $blocked = null;
     private bool $attacked = false;
     /** @var list<Facts> of this request and those inside it */
     private array $sent;
     /** @var list<mixed> what came to light since the texts were read */
     private array $more = [];
+    /** @var list<mixed> all of that */
+    private array $added = [];
     private int $depth = 0;
     private ?object $closer = null;
     /** @var array<string, true> */
@@ -132,12 +135,13 @@ final class Visit
     /** More that the user sent: route parameters, or the Facts of a request inside this one. */
     public function add(mixed $sent): void
     {
-        $this->more[] = $sent;
+        $this->more[] = $this->added[] = $sent;
         if ($sent instanceof Facts) {
             $this->sent[] = $sent;
         }
         $this->derived = [];
         $this->passed = [];
+        $this->glance = null;
     }
 
     /** @return list<Facts> */
@@ -183,6 +187,19 @@ final class Visit
         return $this->inputs;
     }
 
+    /** Could anything the user sent change this statement? False is certain, and spares making the inputs(). */
+    public function mayChange(string $sql): bool
+    {
+        if ($this->glance === null) {
+            $this->glance = new Glance();
+            $this->glance->add($this->facts);
+            foreach ($this->added as $sent) {
+                $this->glance->add($sent);
+            }
+        }
+        return $this->glance->mayChange($sql);
+    }
+
     /**
      * The user's texts as one check needs them, worked out once per request.
      *
@@ -194,6 +211,18 @@ final class Visit
     {
         $inputs = $this->inputs();
         return $this->derived[$name] ??= $build($inputs->strings(), $inputs);
+    }
+
+    /**
+     * What a check makes of the request itself, not of the texts in it, worked out once.
+     *
+     * @template T
+     * @param callable(): T $build
+     * @return T
+     */
+    public function once(string $name, callable $build): mixed
+    {
+        return $this->derived[$name] ??= $build();
     }
 
     /**

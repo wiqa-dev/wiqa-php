@@ -139,6 +139,16 @@ final class SqlTest extends TestCase
         }
     }
 
+    public function testAWordInTheNameOfAPlaceForAValueIsNoAttack(): void
+    {
+        foreach ([['order', 'SELECT * FROM o WHERE id = :order_id'], ['from', 'SELECT * FROM o WHERE d > :from AND d < :to'], ['group', 'SELECT * FROM o WHERE g = %(group)s']] as [$user, $sql]) {
+            self::assertFalse(self::hit($user, $sql), "$user in $sql");
+        }
+        foreach ([[':order', 'SELECT * FROM o WHERE id = :order_id'], ['order_id OR 1=1', 'SELECT * FROM o WHERE id = :order_id OR 1=1']] as [$user, $sql]) {
+            self::assertTrue(self::hit($user, $sql), "$user in $sql");
+        }
+    }
+
     public function testAFindingNamesTheClassAndNeverTheText(): void
     {
         $finding = Sql::check("SELECT 1 FROM t WHERE a = '' UNION SELECT 2 --'", ["' UNION SELECT 2 --"], '');

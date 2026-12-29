@@ -35,8 +35,13 @@ final class ReadBack
         if (is_string($rows)) {
             $this->keep($rows);
         } elseif ($depth <= self::MOST_DEPTH && (is_array($rows) || is_object($rows))) {
+            $last = null;
             foreach (is_object($rows) ? (array) $rows : $rows as $value) {
-                if (is_string($value) || is_array($value) || $value instanceof \stdClass) {
+                if (is_string($value)) {
+                    if ($value !== $last) { // PDO gives each value twice, by name and by place
+                        $this->keep($last = $value);
+                    }
+                } elseif (is_array($value) || $value instanceof \stdClass) {
                     $this->add($value, $depth + 1);
                 }
             }
