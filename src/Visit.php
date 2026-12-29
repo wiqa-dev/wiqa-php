@@ -10,6 +10,7 @@ namespace Wiqa;
  */
 final class Visit
 {
+    public const FOR_GOOD = -1;
     private const MOST_PASSED = 1_000;
 
     private static ?self $current = null;
@@ -260,11 +261,12 @@ final class Visit
         return $this->passed[$this->mark($text)] ?? null;
     }
 
-    public function pass(string $text): void
+    /** @param int $by how much of it, or FOR_GOOD when nothing that is read back can change the answer */
+    public function pass(string $text, int $by): void
     {
         $mark = $this->mark($text);
         if (count($this->passed) < self::MOST_PASSED || isset($this->passed[$mark])) {
-            $this->passed[$mark] = $this->stored->count();
+            $this->passed[$mark] = $by;
         }
     }
 

@@ -22,6 +22,12 @@ final class ReadBack
     private const SIGNS = '\'"`;|&$<>#';
     private const WORDS = '~--|/\*|\(\s*select\b|\bunion\b~i';
 
+    /** Rows, or values of single rows. They may be large, and the app may be done with them. */
+    private const MOST_WAITING = 50;
+
+    /** @var list<array<mixed>> rows as they came */
+    private array $waiting = [];
+    private int $held = 0;
     /** @var list<string> */
     private array $texts = [];
     /** @var array<string, true> */
@@ -29,8 +35,37 @@ final class ReadBack
     private int $bytes = 0;
     private ?Places $places = null;
 
-    /** @param mixed $rows a value, a row in any form a driver gives it, or many */
-    public function add(mixed $rows, int $depth = 0): void
+    /**
+     * @param mixed $rows a value, a row in any form a driver gives it, or many
+     * @param bool $changes may the app still change what is in it?
+     */
+    public function add(mixed $rows, bool $changes = false): void
+    {
+        // most rows are never asked about: a few plain ones wait until somebody does
+        if (!$changes && is_array($rows) && count($rows) <= self::MOST_WAITING - $this->held && !is_object(reset($rows))) {
+            $this->waiting[] = $rows;
+            $this->held += count($rows);
+            return;
+        }
+        $this->read();
+        $this->take($rows, 0);
+    }
+
+    /** Can any text that is kept here stand in this statement? Each holds one of the signs or the words. */
+    public static function mayStandIn(string $sql): bool
+    {
+        return strpbrk($sql, self::SIGNS) !== false || preg_match(self::WORDS, $sql) !== 0;
+    }
+
+    private function read(): void
+    {
+        [$waiting, $this->waiting, $this->held] = [$this->waiting, [], 0];
+        foreach ($waiting as $rows) {
+            $this->take($rows, 0);
+        }
+    }
+
+    private function take(mixed $rows, int $depth): void
     {
         if (is_string($rows)) {
             $this->keep($rows);
@@ -42,7 +77,7 @@ final class ReadBack
                         $this->keep($last = $value);
                     }
                 } elseif (is_array($value) || $value instanceof \stdClass) {
-                    $this->add($value, $depth + 1);
+                    $this->take($value, $depth + 1);
                 }
             }
         }
@@ -50,6 +85,7 @@ final class ReadBack
 
     public function count(): int
     {
+        $this->read();
         return count($this->texts);
     }
 
@@ -59,6 +95,7 @@ final class ReadBack
      */
     public function texts(int $longest): array
     {
+        $this->read();
         return array_values(array_filter($this->texts, static fn (string $text): bool => strlen($text) <= $longest));
     }
 
@@ -70,6 +107,7 @@ final class ReadBack
      */
     public function within(string $sql, int $from): array
     {
+        $this->read();
         $new = count($this->texts) - $from;
         if ($new <= 0) {
             return [];

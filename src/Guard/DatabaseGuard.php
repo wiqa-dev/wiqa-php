@@ -33,8 +33,8 @@ final class DatabaseGuard
     }
 
     /** Keeps text that comes back, to know it again when the app puts it into a statement by hand. */
-    public static function readBack(mixed $rows): void
+    public static function readBack(mixed $rows, bool $changes = false): void
     {
-        Visit::current()?->stored->add($rows);
+        Visit::current()?->stored->add($rows, $changes);
     }
 }

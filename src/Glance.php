@@ -31,6 +31,8 @@ final class Glance extends Sent
      */
     private const PAIR = '~(?=([^\s()=<>*?,.]\s*+[()=<>*?,.;]|[()=<>*?,.]\s*+[^\s()=<>*?,.]|["\'`]\s++[^\s]|[^\s]\s++["\'`]'
         . '|(?:' . self::KEYWORDS . ')(?!\w)\s*+\S|\S\s*+(?<!\w)(?:' . self::KEYWORDS . ')))~';
+    /** Arabic letters stay Arabic in every spelling: a form that holds one is in no plain statement. */
+    private const ARABIC = '/\xD8[\xA7-\xBF]|\xD9[\x81-\x88]/';
     /** Letters that other letters become in upper or lower case, and that are ASCII then. */
     private const CASED = '/\xC3\x9F|\xC4[\xB0\xB1]|\xC5\xBF|\xE1\xBA|\xE2\x84\xAA|\xEF\xAC/';
     private const BLANKS = " \t\r\n";
@@ -191,6 +193,9 @@ final class Glance extends Sent
     /** A text with letters beyond ASCII is in no plain statement as it is, but may be in another spelling. */
     private function spelled(string $text): void
     {
+        if (preg_match(self::ARABIC, strpbrk($text, '\'"`') ?: $text) === 1) {
+            return; // so does the part from the first quote on, the only one that is a form without what is before it
+        }
         // what is no UTF-8 becomes a sign that they put for it
         if ((preg_match(self::CASED, $text) === 1 || preg_match('//u', $text) !== 1) && function_exists('mb_strtolower')) {
             $this->whole(Inputs::trimmed(mb_strtolower($text, 'UTF-8')));

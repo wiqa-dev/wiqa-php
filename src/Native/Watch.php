@@ -36,7 +36,7 @@ final class Watch
 
     private static function before(string $class): void
     {
-        if (str_starts_with($class, 'Wiqa\\') && is_file(dirname(__DIR__) . '/' . strtr(substr($class, 5), '\\', '/') . '.php')) {
+        if (str_starts_with($class, 'Wiqa\\') && !str_starts_with($class, 'Wiqa\\Tests\\')) {
             return; // one of our own
         }
         foreach (ClassLoader::getRegisteredLoaders() as $vendor => $loader) {

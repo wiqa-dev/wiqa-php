@@ -104,7 +104,7 @@ class Statement extends \PDOStatement
     private function kept(mixed $rows): mixed
     {
         if ($rows !== false && $rows !== null) {
-            DatabaseGuard::readBack($rows === true ? $this->columns : $rows);
+            $rows === true ? DatabaseGuard::readBack($this->columns, true) : DatabaseGuard::readBack($rows);
         }
         return $rows;
     }

@@ -70,9 +70,9 @@ final readonly class Options
         self::oneOf('mode', $mode, self::MODES);
         self::oneOf('crossSite', $crossSite, self::CROSS_SITE);
         self::oneOf('massAssignment', $massAssignment, self::MASS_ASSIGNMENT);
-        $this->trustedOrigins = CrossSite::hosts($trustedOrigins);
-        $this->redirectHosts = array_values(array_filter(array_map(static fn (string $host): string => strtolower(trim($host)), $redirectHosts)));
-        $this->internalHosts = HostGuard::declared($internalHosts);
+        $this->trustedOrigins = $trustedOrigins === [] ? [] : CrossSite::hosts($trustedOrigins);
+        $this->redirectHosts = $redirectHosts === [] ? [] : array_values(array_filter(array_map(static fn (string $host): string => strtolower(trim($host)), $redirectHosts)));
+        $this->internalHosts = $internalHosts === [] ? [] : HostGuard::declared($internalHosts);
         $this->htmlFields = new HtmlFields($htmlFields);
         $this->paths = new Paths($paths);
         $this->loggedPath = new LoggedPath($hidePaths);

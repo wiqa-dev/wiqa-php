@@ -35,6 +35,9 @@ final class Scan
     private const BRACKET = '/\[\s*(\$[A-Za-z]+)\s*\]/';
     /** serialize() of an object, alone or inside an array. unserialize() runs its __wakeup() and __destruct(). */
     public const OBJECT = '/^\s*(?:[OC]:\+?\d+:"|a:\+?\d+:\{(?s:.*)[;{][OC]:\+?\d+:")/';
+    private const SHORTEST_OBJECT = 8;
+    /** What such a text begins with, as it is or in base64. */
+    private const OBJECT_STARTS = "OCaTQY \t\r\n";
     /** The same in base64: what it starts with. */
     private const ENCODED_OBJECT = '/^(?:Tz|Qz|YT)[A-Za-z0-9+\/_-]{8}/';
     /** Also a declaration put together out of character references: <!ENTITY % a "<!ENT&#x49;TY ..."> */
@@ -87,6 +90,10 @@ final class Scan
             if (is_string($name) && str_contains($name, '$')) {
                 $this->name($name, $where, $harmless);
             }
+            if (is_string($value) && $depth < self::MOST_DEPTH && $this->values < self::MOST_VALUES && self::isNothing($value)) {
+                $this->values++;
+                continue; // most values end here, before their place is written out
+            }
             $this->walk($value, $list ? "{$where}[$name]" : "$where.$name", $depth + 1, []);
             if ($this->overflow !== '') {
                 return;
@@ -119,10 +126,16 @@ final class Scan
         $this->object($text, $where);
     }
 
+    /** Has the text none of the signs that text() goes by? */
+    private static function isNothing(string $text): bool
+    {
+        return strpbrk($text, Detect::SIGNS) === false && (strlen($text) < self::SHORTEST_OBJECT || !str_contains(self::OBJECT_STARTS, $text[0]));
+    }
+
     private function object(string $text, string $where): void
     {
         $text = str_contains($text, '%') ? rawurldecode($text) : $text;
-        if (strlen($text) < 8 || !str_contains("OCaTQY \t\r\n", $text[0])) {
+        if (strlen($text) < self::SHORTEST_OBJECT || !str_contains(self::OBJECT_STARTS, $text[0])) {
             return;
         }
         if (preg_match(self::ENCODED_OBJECT, $text) === 1) {
