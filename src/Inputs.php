@@ -32,6 +32,7 @@ final class Inputs
     /** Texts from which on they are told apart by a hash nobody outside can work out: see keep(). */
     private const MANY = 1_000;
     private const MOST_TICKED = 100_000;
+    private const EDGE = " \n\r\t\v\f\0";
     /** What trim() and Laravel's TrimStrings take off, together: what is left is a part of the value however it was trimmed. */
     private const BLANK = '[\s\x{0}\x{85}\x{A0}\x{AD}\x{34F}\x{61C}\x{115F}\x{1160}\x{1680}\x{17B4}\x{17B5}\x{180E}\x{2000}-\x{200F}\x{2028}\x{2029}'
         . '\x{202F}\x{205F}-\x{2065}\x{206A}-\x{206F}\x{2800}\x{3000}\x{3164}\x{FEFF}\x{FFA0}\x{1D159}\x{1D173}-\x{1D17A}\x{E0020}]';
@@ -57,7 +58,12 @@ final class Inputs
     private array $texts = [];
     /** @var list<string> words and numbers alone: no attack on a statement, but a host or a name in a template */
     private array $plain = [];
-    /** @var array<string, true> words in backticks: a name in SQL, but a command of its own in a shell */
+    /**
+     * What only a shell gives a meaning: words in backticks, a name in SQL, and texts with a new line at one end, which every
+     * other place is judged without.
+     *
+     * @var array<string, true>
+     */
     private array $ticked = [];
     /** @var list<string> as sent, LONG bytes or more */
     private array $long = [];
@@ -206,6 +212,7 @@ final class Inputs
         if ($text === '' || $this->overflow !== '') {
             return;
         }
+        $this->edged($sent, $text);
         if (self::isPlain($text)) {
             $this->plain[] = $text;
             foreach (self::decoded($text) as $form) {
@@ -287,14 +294,43 @@ final class Inputs
         }
     }
 
+    /** A new line that trimmed() took off ends a command and starts the next: kept with the blanks at that end alone. */
+    private function edged(string $sent, string $text): void
+    {
+        if ($text === '' || strlen($sent) === strlen($text) || strpbrk($sent, "\n\r") === false) {
+            return;
+        }
+        $first = rtrim($sent, self::EDGE);
+        $last = ltrim($sent, self::EDGE);
+        if (strcspn($first, "\n\r") < strspn($first, self::EDGE)) {
+            $this->shellOnly($first);
+        }
+        if (strpbrk(substr($last, strlen(rtrim($last, self::EDGE))), "\n\r") !== false) {
+            $this->shellOnly($last);
+        }
+    }
+
+    private function shellOnly(string $text): void
+    {
+        if (isset($this->ticked[$text])) {
+            return;
+        }
+        $this->ticked[$text] = true;
+        $this->kept += self::TEXT_BYTES + strlen($text);
+        if (count($this->ticked) > self::MOST_TICKED || $this->kept > self::MOST_KEPT) {
+            $this->overflow = 'too-many-values';
+        }
+    }
+
     /** @return list<string> the text, and all it may have been encoded from */
     private function readings(string $text): array
     {
         $readings = [$text];
         for ($i = 0, $level = 0; $level < self::MOST_DECODING; $level++) {
             for ($end = count($readings); $i < $end; $i++) {
-                foreach (self::decoded($readings[$i]) as $form) {
-                    $form = self::trimmed($form);
+                foreach (self::decoded($readings[$i]) as $whole) {
+                    $form = self::trimmed($whole);
+                    $this->edged($whole, $form);
                     if ($form !== '' && !in_array($form, $readings, true)) {
                         $readings[] = $form;
                     }
@@ -447,7 +483,7 @@ final class Inputs
 
     private static function trimmed(string $text): string
     {
-        $plain = trim($text, " \n\r\t\v\f\0");
+        $plain = trim($text, self::EDGE);
         if ($plain === '' || ($plain[0] < "\x80" && $plain[-1] < "\x80")) {
             return $plain;
         }

@@ -32,7 +32,8 @@ final class CommandGuard
 
     private static function line(Visit $visit, string $line, bool $windows): void
     {
-        $finding = Shell::check($line, $visit->inputs()->forShell(), $windows)
+        // a new line with nothing after it starts no other command
+        $finding = Shell::check(rtrim($line), $visit->inputs()->forShell(), $windows)
             ?? Shell::check($line, iterator_to_array($visit->inputs()->long(strlen($line)), false), $windows);
         if ($finding !== null && !$visit->handle($finding)) {
             return;
