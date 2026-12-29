@@ -36,6 +36,9 @@ switch ($path) {
     case '/raw':
         echo 'before ', $notes($_REQUEST['q']);
         break;
+    case '/loaded':
+        echo ini_get('opcache.enable') ?: 'off', ' ', basename((new ReflectionClass(\Wiqa\Visit::class))->getFileName());
+        break;
     case '/caught':
         try {
             echo $notes($_GET['q']);

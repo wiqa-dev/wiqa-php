@@ -135,7 +135,7 @@ for port in 18081 18082; do
 done
 curl -s -I "http://127.0.0.1:18082/" | grep -i "^server:"
 
-if ! WIQA_SERVERS="monitor=18081 block=18082" "$package/vendor/bin/phpunit" --colors=never --fail-on-skipped "$package/tests/PlainTest.php"; then
+if ! WIQA_SERVERS="monitor=18081 block=18082" "$package/vendor/bin/phpunit" --colors=never --fail-on-skipped --filter "PlainTest|TogetherTest"; then
     tail -n 30 "$work"/*.log
     exit 1
 fi
