@@ -40,6 +40,7 @@ final class Wiqa
      */
     public function __construct(array $options = [], ?callable $warn = null)
     {
+        self::together();
         $this->warn = $warn === null ? static fn (string $line): bool => error_log($line) : \Closure::fromCallable($warn);
         $this->options = Options::from($options, $this->warn);
         $this->store = new Store($this->options->stateDir, $this->say(...));
@@ -50,6 +51,19 @@ final class Wiqa
         if ($this->options->nativeCalls) {
             Watch::start();
         }
+    }
+
+    /**
+     * The classes that every request needs, from one file: PHP loads each again for every request, and thirty files take longer
+     * than one. Only where opcache keeps what is read, since else the parts that a page does not need would be read too.
+     */
+    private static function together(): void
+    {
+        static $asked = false;
+        if (!$asked && PHP_SAPI !== 'cli' && filter_var(ini_get('opcache.enable'), FILTER_VALIDATE_BOOL)) {
+            @include __DIR__ . '/../lib/together.php';
+        }
+        $asked = true;
     }
 
     /**
@@ -89,7 +103,8 @@ final class Wiqa
      */
     public static function protect(array $options = [], ?callable $warn = null): void
     {
-        Page::open(new self($options, $warn));
+        $wiqa = new self($options, $warn);
+        Page::open($wiqa);
     }
 
     /**
