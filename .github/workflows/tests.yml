@@ -1,97 +1,28 @@
-name: tests
+name: trial
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [trial]
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { php: "8.2", testbench: "", symfony: "^6.4", dbal: "^3.8" }        # no Laravel goes with Symfony 6.4
-          - { php: "8.2", testbench: "^9.0", symfony: "^7.0", dbal: "^4.0" }    # Laravel 11
-          - { php: "8.2", testbench: "^10.0", symfony: "^7.4", dbal: "^4.0" }   # Laravel 12
-          - { php: "8.3", testbench: "^11.0", symfony: "^7.4", dbal: "^4.0" }   # Laravel 13
-          - { php: "8.4", testbench: "^11.0", symfony: "^8.0", dbal: "^4.0" }
-          - { php: "8.5", testbench: "^11.0", symfony: "^8.0", dbal: "^4.0" }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          extensions: curl, intl, pdo_sqlite
-          coverage: none
-      - run: >
-          composer require --dev --no-update "doctrine/dbal:${{ matrix.dbal }}"
-          "symfony/framework-bundle:${{ matrix.symfony }}" "symfony/http-client:${{ matrix.symfony }}" "symfony/twig-bundle:${{ matrix.symfony }}"
-      - if: matrix.testbench != ''
-        run: composer require --dev --no-update "orchestra/testbench:${{ matrix.testbench }}"
-      - if: matrix.testbench == ''
-        run: composer remove --dev --no-update orchestra/testbench && rm -r tests/Laravel
-      - if: matrix.testbench == '^9.0'
-        run: composer config audit.block-insecure false   # Laravel 11 gets no more security fixes, and apps still run on it
-      - run: composer update --no-interaction --no-progress
-      - run: vendor/bin/phpunit
-
-  # the attacks and ordinary values against real servers
-  databases:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env: { POSTGRES_USER: wiqa, POSTGRES_PASSWORD: wiqa, POSTGRES_DB: wiqa }
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U wiqa" --health-interval 5s --health-retries 20
-      mysql:
-        image: mysql:8.4
-        env: { MYSQL_ROOT_PASSWORD: wiqa, MYSQL_DATABASE: wiqa }
-        ports: ["3306:3306"]
-        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pwiqa" --health-interval 5s --health-retries 30
-    env:
-      WIQA_MYSQL: mysql://root:wiqa@127.0.0.1:3306/wiqa
-      WIQA_PGSQL: pgsql://wiqa:wiqa@127.0.0.1:5432/wiqa
-    steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.4"
-          extensions: pdo_mysql, mysqli, pdo_pgsql, pgsql
-          coverage: none
-      - run: composer update --no-interaction --no-progress
-      - run: vendor/bin/phpunit --fail-on-skipped tests/DatabasesTest.php
-
-  # what "composer require" gives in an empty Laravel app, asked over HTTP
-  laravel:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.4"
-          extensions: pdo_sqlite
-          coverage: none
-      - run: sh tests/smoke/laravel.sh
-
-  # the page without a framework behind the servers most sites use
-  servers:
+  trial:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      matrix:
-        kind: [nginx-fpm, apache-fpm, apache-mod]
+      matrix: {again: [1, 2, 3]}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -q -y nginx apache2 php8.3-cli php8.3-fpm php8.3-sqlite3 php8.3-curl php8.3-mbstring php8.3-xml libapache2-mod-php8.3
-      - run: sudo update-alternatives --set php /usr/bin/php8.3
-      - run: composer update --no-interaction --no-progress
-      - run: sh tests/smoke/servers.sh ${{ matrix.kind }}
-        env:
-          PHP_FPM_BIN: /usr/sbin/php-fpm8.3
-          PHP_MODULE: /usr/lib/apache2/modules/libphp8.3.so
+        with: {path: lib}
+      - uses: actions/checkout@v4
+        with: {ref: main, path: old}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - uses: actions/cache@v4
+        with: {path: ~/.cargo/bin/oha, key: oha-linux}
+      - run: command -v ~/.cargo/bin/oha || cargo install --locked oha
+      - run: sudo apt-get update -q && sudo apt-get install -q -y nginx composer php8.3-cli php8.3-fpm php8.3-mysql php8.3-opcache php8.3-curl php8.3-mbstring php8.3-xml php8.3-excimer || sudo apt-get install -q -y nginx composer php8.3-cli php8.3-fpm php8.3-mysql php8.3-opcache php8.3-curl php8.3-mbstring php8.3-xml php-excimer
+      - run: sudo update-alternatives --set php /usr/bin/php8.3; for m in cli fpm; do sudo rm -f /etc/php/8.3/$m/conf.d/*excimer*; done
+      - run: PROFILE=${{ matrix.again == 1 && '1' || '0' }} bash lib/.github/burst/burst.sh php lib old
