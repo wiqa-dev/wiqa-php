@@ -275,7 +275,7 @@ Run for 0.2.0 and not again:
 - the rules compared with the Wiqa engine on 400,000 random statements and 50,000 cases for each other check, and with what it says an app may make of a text (spaces taken out, one line or word of it, decoded again): 280 of 600,604 forms of random texts are not looked for here, and those we read are broken pieces that do nothing;
 - 84,313 Arabic texts, each in 6 statements built by hand: none refused.
 
-An order sent as JSON, with 5 SQLite statements, took 0.7 ms more in block mode, and 2.8 ms more with 100 statements: the median for one user at a time, PHP 8.4 with OPcache on a Windows desktop computer. A text of 200,000 characters took 0.1 s, a request with 20,000 values 0.8 s, 1 MB of HTML up to 1.4 s.
+Large requests take longer, measured on a Windows desktop computer with PHP 8.4: a text of 200,000 characters took 0.1 s, a request with 20,000 values 0.8 s, 1 MB of HTML up to 1.4 s.
 
 The servers were PHP's own and, for the app without a framework, `php-cgi` over FastCGI. Not tried: PHP-FPM behind nginx, Apache, Octane, FrankenPHP and RoadRunner.
 
