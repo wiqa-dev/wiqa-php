@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: [main, servers-trial]
+    branches: [main, safer-faster]
   pull_request:
 
 permissions:
