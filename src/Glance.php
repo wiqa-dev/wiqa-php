@@ -38,6 +38,24 @@ final class Glance extends Sent
     private const BLANKS = " \t\r\n";
     private const MARK = "\x01";
 
+    private const SIGNS = '()=<>*?,.;:@"\'`';
+    private const KEYWORD_ENDS = '~(?=(' . self::KEYWORDS . ')(?!\w)\s*+(\S))~';
+    private const KEYWORD_BEGINS = '~(\S)(?=\s*+(?<!\w)(' . self::KEYWORDS . '))~';
+    /** What the essence is without, beside a sign. */
+    private const BESIDE_LINE = '~[()=<>*?,.;:@"\'`]\s*+_|_\s*+[()=<>*?,.;:@"\'`]~';
+    /** Texts with one of these are read one by one: a tag or a backslash that goes brings together what stood apart. */
+    private const APART = '\\<';
+    private const DROPPED = '/[\s\0_\x80-\xFF]++/';
+    private const MOST_NESTED = 200;
+    private const MAY_BE_BASE64 = '~[A-Za-z0-9+/_=-]{8,}+~';
+    private const MOST_BASE64 = 100;
+
+    /** @var list<string> all that was sent */
+    private array $sent = [];
+    /** How many of them parts and wholes were made of. */
+    private int $taken = 0;
+    /** All texts at once without what the forms change, or false when that does not tell enough. */
+    private string|false|null $essence = null;
     /** The texts as sent and decoded, each after a MARK, in lower case: a form may be any part of them that may begin where it does. */
     private string $parts = self::MARK;
     /** @var array<string, true> forms that an app uses whole or not at all, in lower case */
@@ -53,7 +71,19 @@ final class Glance extends Sent
             return true;
         }
         $sql = strtolower($sql);
-        if (preg_match(self::STATEMENT, $sql) !== 1 || ($this->ticked && str_contains($sql, '`'))) {
+        if (preg_match(self::STATEMENT, $sql) !== 1) {
+            return true;
+        }
+        return $this->mayHold($sql) && (preg_match_all(self::PAIR, $sql, $pairs, PREG_OFFSET_CAPTURE) === false || $this->holds($sql, $pairs[1]));
+    }
+
+    /** @param list<array{string, int}> $pairs */
+    private function holds(string $sql, array $pairs): bool
+    {
+        for (; $this->taken < count($this->sent); $this->taken++) {
+            $this->take($this->sent[$this->taken], 0);
+        }
+        if ($this->overflow !== '' || ($this->ticked && str_contains($sql, '`'))) {
             return true;
         }
         foreach ($this->wholes as $whole => $_) {
@@ -61,14 +91,90 @@ final class Glance extends Sent
                 return true;
             }
         }
-        if (preg_match_all(self::PAIR, $sql, $pairs, PREG_OFFSET_CAPTURE) === false) {
-            return true;
-        }
-        foreach ($pairs[1] as [$pair, $at]) {
+        foreach ($pairs as [$pair, $at]) {
             for ($place = strpos($this->parts, $pair); $place !== false; $place = strpos($this->parts, $pair, $place + 1)) {
                 if ($this->mayBegin($place, $sql, $at, $at + strlen($pair))) {
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    /** The first look, at all texts at once: is a sign, a quote or a keyword of the statement in them with what is beside it? */
+    private function mayHold(string $sql): bool
+    {
+        $essence = $this->essence ??= $this->essence();
+        if ($essence === false || (str_contains($sql, '`') && str_contains($essence, '`')) || (str_contains($sql, '_') && preg_match(self::BESIDE_LINE, $sql) !== 0)) {
+            return true;
+        }
+        $bare = (string) preg_replace(self::DROPPED, '', $sql);
+        $last = strlen($bare) - 1;
+        for ($at = strcspn($bare, self::SIGNS); $at <= $last; $at += 1 + strcspn($bare, self::SIGNS, $at + 1)) {
+            if (($at > 0 && str_contains($essence, $bare[$at - 1] . $bare[$at])) || ($at < $last && str_contains($essence, $bare[$at] . $bare[$at + 1]))) {
+                return true;
+            }
+        }
+        foreach ([self::KEYWORD_ENDS, self::KEYWORD_BEGINS] as $beside) {
+            if (preg_match_all($beside, $sql, $found) === false) {
+                return true;
+            }
+            foreach ($found[1] as $i => $first) {
+                if (str_contains($essence, trim($first . $found[2][$i], '_'))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Every form of a text that a plain statement can hold is a part of this, but for the blanks and "_" that both are without:
+     * what decodes one text decodes them all in a row, since none reaches over a MARK.
+     */
+    private function essence(): string|false
+    {
+        $readings = [self::MARK . implode(self::MARK, $this->sent) . self::MARK];
+        if (strlen($readings[0]) > self::MOST_BYTES || substr_count($readings[0], '[') + substr_count($readings[0], '{') > self::MOST_NESTED) {
+            return false;
+        }
+        for ($i = 0, $level = 0; $level < self::MOST_DECODING; $level++) {
+            for ($end = count($readings); $i < $end; $i++) {
+                if (strpbrk($readings[$i], '%+') !== false) {
+                    $readings[] = urldecode($readings[$i]);
+                }
+                if (str_contains($readings[$i], '&')) {
+                    $readings[] = html_entity_decode($readings[$i], ENT_QUOTES | ENT_HTML5);
+                }
+            }
+        }
+        $essence = '';
+        foreach (array_unique($readings) as $reading) {
+            if (strpbrk($reading, self::APART) !== false || self::holdsBase64($reading)) {
+                return false;
+            }
+            if (preg_match('/[\x80-\xFF]/', $reading) === 1) {
+                if (preg_match('//u', $reading) !== 1 || preg_match(self::CASED, $reading) === 1) {
+                    return false;
+                }
+                $reading = Spelling::changed(Spelling::ascii($reading), 1);
+            }
+            $bare = strtolower((string) preg_replace(self::DROPPED, '', $reading));
+            $essence .= strpbrk($bare, '\'"`') === false ? $bare : $bare . strrev($bare);
+        }
+        return $essence;
+    }
+
+    /** Does anything in it decode to a text? Then that one is to be read too. */
+    private static function holdsBase64(string $text): bool
+    {
+        if (preg_match_all(self::MAY_BE_BASE64, $text, $found) > self::MOST_BASE64) {
+            return true;
+        }
+        foreach ($found[0] as $one) {
+            $bytes = (string) base64_decode(strtr($one, '-_', '+/')); // of a few letters hardly any are a text
+            if (preg_match('/[\x00-\x08\x0E-\x1F]/', $bytes) === 0 && preg_match('//u', $bytes) === 1) {
+                return true;
             }
         }
         return false;
@@ -115,6 +221,16 @@ final class Glance extends Sent
 
     protected function text(string $sent, int $decoded): void
     {
+        if ($decoded > 0) {
+            $this->take($sent, $decoded);
+        } elseif ($sent !== '') {
+            $this->sent[] = $sent;
+            $this->essence = null;
+        }
+    }
+
+    private function take(string $sent, int $decoded): void
+    {
         $length = strlen($sent);
         $isWord = strspn($sent, Text::WORD) === $length;
         if (($isWord && $length < Inputs::SHORTEST_BASE64) || $this->overflow !== '') {
@@ -131,7 +247,7 @@ final class Glance extends Sent
         }
         if (strspn($text, Text::WORD) === strlen($text)) {
             foreach (Inputs::decoded($text) as $form) {
-                $this->text($form, $decoded + 1); // base64 looks like a word
+                $this->take($form, $decoded + 1); // base64 looks like a word
             }
             return;
         }
