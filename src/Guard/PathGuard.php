@@ -85,14 +85,14 @@ final class PathGuard
      */
     private static function chosen(string $path, array $suspects): ?Finding
     {
-        $target = self::canonical($path);
+        $target = self::canonical(trim($path)); // the texts of the visitor are kept without the blanks around them
         foreach ($suspects as $text) {
             if (preg_match(self::ROOTED, $text) !== 1 || trim($text, '/\\~.') === '') {
                 continue;
             }
             $chosen = self::canonical($text);
             // without a drive (/Users/x) it is on whichever the folder is on
-            $free = PHP_OS_FAMILY === 'Windows' && $chosen[1] !== ':' && ($target[1] ?? '') === ':';
+            $free = PHP_OS_FAMILY === 'Windows' && ($chosen[1] ?? '') !== ':' && ($target[1] ?? '') === ':';
             if ($chosen === ($free ? substr($target, 2) : $target)) {
                 return new Finding(self::KIND, 'file', 'absolute-path');
             }
@@ -104,7 +104,7 @@ final class PathGuard
     {
         $path = strtr((string) preg_replace(self::LONG_PREFIX, '', $path), '\\', '/');
         $path = (preg_match('~^[A-Za-z]:|^/~', $path) === 1 ? '' : strtr((string) getcwd(), '\\', '/') . '/') . $path;
-        $path = rtrim(self::normal($path), '/') . ' '; // never shorter than two characters
+        $path = rtrim(self::normal($path), '/') . ' ';
         return PHP_OS_FAMILY === 'Windows' ? strtolower($path) : $path;
     }
 

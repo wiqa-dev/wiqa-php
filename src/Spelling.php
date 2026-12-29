@@ -7,74 +7,43 @@ namespace Wiqa;
 /** The spellings that apps store and search by, as tables for strtr(). The same as in forms.rs in the engine. */
 final class Spelling
 {
-    private const ACCENTED = [
-        'a' => 'ÀÁÂÃÄÅàáâãäåĀāĂăĄą',
-        'c' => 'ÇçĆćĈĉĊċČč',
-        'd' => 'Ďď',
-        'e' => 'ÈÉÊËèéêëĒēĔĕĖėĘęĚě',
-        'g' => 'ĜĝĞğĠġĢģ',
-        'h' => 'Ĥĥ',
-        'i' => 'ÌÍÎÏìíîïĨĩĪīĬĭĮįİ',
-        'j' => 'Ĵĵ',
-        'k' => 'Ķķ',
-        'l' => 'ĹĺĻļĽľ',
-        'n' => 'ÑñŃńŅņŇň',
-        'o' => 'ÒÓÔÕÖòóôõöŌōŎŏŐő',
-        'r' => 'ŔŕŖŗŘř',
-        's' => 'ŚśŜŝŞşŠš',
-        't' => 'ŢţŤť',
-        'u' => 'ÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲų',
-        'w' => 'Ŵŵ',
-        'y' => 'ÝýÿŶŷŸ',
-        'z' => 'ŹźŻżŽž',
+    /** A text without any of these holds no sign of ascii(), or of unmarked(): most Arabic text is known at once. */
+    private const MAY_BE_ASCII = '/[\xC2\xCA\xDB\xE2\xE3\xEF]|\xD9[\xA0-\xA9]/';
+    private const MAY_BE_MARKED = '/[\xC3-\xC5\xCC\xCD\xE2\xEF]|\xD9[\x80\x8B-\x9F\xB0]/';
+    /** The changes that are small, each made or not after the two above. */
+    private const LETTERS = [
+        ["\u{622}" => "\u{627}", "\u{623}" => "\u{627}", "\u{625}" => "\u{627}", "\u{671}" => "\u{627}"],
+        ["\u{649}" => "\u{64A}"],
+        ["\u{629}" => "\u{647}"],
     ];
+    public const CHANGES = 5;
 
-    /** @return array<string, string> full width signs, curly quotes, dashes, and Arabic and Persian digits as their ASCII ones */
-    public static function ascii(): array
+    /** Full width signs, curly quotes, dashes, and Arabic and Persian digits as their ASCII ones. */
+    public static function ascii(string $text): string
     {
-        static $table = null;
-        if ($table === null) {
-            $table = [
-                "\u{2018}" => "'", "\u{2019}" => "'", "\u{2BC}" => "'", "\u{2032}" => "'", "\u{201C}" => '"', "\u{201D}" => '"',
-                "\u{2013}" => '-', "\u{2014}" => '-', "\u{3000}" => ' ', "\u{A0}" => ' ',
-            ];
-            for ($sign = 0x21; $sign <= 0x7E; $sign++) {
-                $table["\xEF" . ($sign < 0x60 ? "\xBC" . chr($sign + 0x60) : "\xBD" . chr($sign + 0x20))] = strtolower(chr($sign));
-            }
-            for ($digit = 0; $digit <= 9; $digit++) {
-                $table["\xD9" . chr(0xA0 + $digit)] = $table["\xDB" . chr(0xB0 + $digit)] = (string) $digit;
-            }
-        }
-        return $table;
+        return preg_match(self::MAY_BE_ASCII, $text) === 1 ? strtr($text, self::table('ascii')) : $text;
     }
 
-    /** @return list<array<string, string>> the changes, each made or not */
-    public static function changes(): array
+    /** One of the CHANGES, made. */
+    public static function changed(string $text, int $change): string
     {
-        static $changes = null;
-        return $changes ??= [
-            self::ascii(),
-            self::unmarked(),
-            ["\u{622}" => "\u{627}", "\u{623}" => "\u{627}", "\u{625}" => "\u{627}", "\u{671}" => "\u{627}"],
-            ["\u{649}" => "\u{64A}"],
-            ["\u{629}" => "\u{647}"],
-        ];
+        return match ($change) {
+            0 => self::ascii($text),
+            1 => self::unmarked($text),
+            default => strtr($text, self::LETTERS[$change - 2]),
+        };
     }
 
-    /** @return array<string, string> without accents, Arabic vowels, the line that stretches a word, and signs without a width */
-    private static function unmarked(): array
+    /** Without accents, Arabic vowels, the line that stretches a word, and signs without a width. */
+    private static function unmarked(string $text): string
     {
-        $table = ["\u{640}" => '', "\u{670}" => '', "\u{FEFF}" => ''];
-        foreach ([["\xCC", 0x80, 0xBF], ["\xCD", 0x80, 0xAF], ["\xD9", 0x8B, 0x9F], ["\xE2\x80", 0x8B, 0x8F]] as [$lead, $from, $to]) {
-            for ($last = $from; $last <= $to; $last++) {
-                $table[$lead . chr($last)] = '';
-            }
-        }
-        foreach (self::ACCENTED as $bare => $letters) {
-            foreach (preg_split('//u', $letters, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $letter) {
-                $table[$letter] = $bare;
-            }
-        }
-        return $table;
+        return preg_match(self::MAY_BE_MARKED, $text) === 1 ? strtr($text, self::table('unmarked')) : $text;
+    }
+
+    /** @return array<string, string> */
+    private static function table(string $name): array
+    {
+        static $tables = null;
+        return ($tables ??= require __DIR__ . '/spellings.php')[$name];
     }
 }

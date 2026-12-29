@@ -288,11 +288,13 @@ final class Wiqa
     private function tell(string $action, Finding $finding, Visit $visit): void
     {
         // a path may hold anything: a line break in it would forge a line of the log
-        $path = (string) preg_replace('/[^\x21-\x7E]/', '?', substr($visit->facts->path, 0, self::LONGEST_PATH));
-        $location = (string) preg_replace('/[\x00-\x20\x7F]/', '?', substr($finding->location, 0, self::LONGEST_PATH));
+        $path = (string) preg_replace('/[^\x21-\x7E]/', '?', $this->options->loggedPath->of($visit->facts->path));
+        // what is wrong with a whole answer is found at its path, which is hidden there too
+        $shown = $finding->location === $visit->facts->path ? new Finding($finding->kind, $path, $finding->detail) : $finding;
+        $location = (string) preg_replace('/[\x00-\x20\x7F]/', '?', substr($shown->location, 0, self::LONGEST_PATH));
         $detail = (string) preg_replace('/[\x00-\x20\x7F]/', '?', substr($finding->detail, 0, self::LONGEST_PATH));
         $this->say("wiqa {$visit->mode()} {$finding->kind} $path $location op=$detail ip=" . ($visit->ip ?? '-')
-            . " ref={$visit->reference()}" . Messages::explain($finding));
+            . " ref={$visit->reference()}" . Messages::explain($shown));
         $this->event($action, $finding, $visit);
         if ($this->options->onFinding !== null) {
             ($this->options->onFinding)($finding, $visit->facts->path);
@@ -307,7 +309,7 @@ final class Wiqa
         }
         $line = json_encode([
             'time' => gmdate('Y-m-d\TH:i:s') . '+00:00', 'action' => $action, 'kind' => $finding->kind, 'detail' => $finding->detail,
-            'path' => substr($visit->facts->path, 0, self::LONGEST_PATH), 'ip' => $visit->ip ?? '-', 'ref' => $visit->reference(),
+            'path' => $this->options->loggedPath->of($visit->facts->path), 'ip' => $visit->ip ?? '-', 'ref' => $visit->reference(),
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         if (@file_put_contents($this->options->eventsFile, "$line\n", FILE_APPEND | LOCK_EX) === false) {
             $this->say("wiqa: cannot write eventsFile {$this->options->eventsFile}");

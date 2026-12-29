@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use Wiqa\Blocked;
 use Wiqa\Facts;
 use Wiqa\Finding;
+use Wiqa\Guard\DatabaseGuard;
 use Wiqa\Guard\SqlGuard;
 use Wiqa\Visit;
 use Wiqa\Wiqa;
@@ -55,6 +56,18 @@ final class GuardTest extends TestCase
         self::assertCount(2, $this->log);
         self::assertStringContainsString("wiqa block sql-injection /a?b sql.mysql op=structure-change ip=10.0.0.9 ref={$visit->reference()}", $this->log[1]);
         self::assertStringNotContainsString('1=1', implode('', $this->log));
+    }
+
+    public function testAStatementThatPassedAMomentAgoIsJudgedAgainWhenMoreWasSentOrReadBack(): void
+    {
+        $sql = "select * from t where name = '' or 1=1 -- '";
+        foreach ([static fn (Visit $visit) => $visit->add(["' or 1=1 -- "]), static fn () => DatabaseGuard::readBack([['name' => "' or 1=1 -- "]])] as $more) {
+            $visit = $this->visit('block', 'shoes');
+            self::assertFalse(self::stops($sql));
+            self::assertFalse(self::stops($sql));
+            $more($visit);
+            self::assertTrue(self::stops($sql));
+        }
     }
 
     /** @return iterable<string, array{string, string}> what was sent, and what the app made of it */

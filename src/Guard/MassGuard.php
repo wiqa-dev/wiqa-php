@@ -53,7 +53,7 @@ final class MassGuard
     /** @return array<string, list<mixed>> */
     private static function sent(Visit $visit): array
     {
-        return $visit->derived('privileged', static function () use ($visit): array {
+        return $visit->once('privileged', static function () use ($visit): array {
             $found = [];
             foreach ($visit->sent() as $facts) {
                 foreach ([...$facts->bodies(), $facts->query] as $fields) {

@@ -12,7 +12,7 @@ use Wiqa\Engine\Text;
  * them short would let an attacker pad the request and slip the real payload past the checks. Only absurd requests go
  * over the limits, and they are flagged as oversized-input instead of being half read.
  */
-final class Inputs
+final class Inputs extends Sent
 {
     /** Fields that hold a password or a code. */
     public const SECRET_NAME = '/(^|[_\-.])(pass(word|phrase)?|passwd|pwd|otp|pin|passcode)$|[a-z]Pass(word|phrase)$/iD';
@@ -20,7 +20,6 @@ final class Inputs
     /** Memory the texts may take, each with about so much besides its own bytes. */
     private const MOST_KEPT = 36_000_000;
     private const TEXT_BYTES = 100;
-    private const MOST_DEPTH = 256;
     /** How many times over a text is read as encoded. */
     private const MOST_DECODING = 2;
     /** Memory that JSON inside a text may take once it is parsed: about so much per list or object, and per value. */
@@ -32,13 +31,14 @@ final class Inputs
     /** Texts from which on they are told apart by a hash nobody outside can work out: see keep(). */
     private const MANY = 1_000;
     private const MOST_TICKED = 100_000;
+    private const EDGE = " \n\r\t\v\f\0";
     /** What trim() and Laravel's TrimStrings take off, together: what is left is a part of the value however it was trimmed. */
     private const BLANK = '[\s\x{0}\x{85}\x{A0}\x{AD}\x{34F}\x{61C}\x{115F}\x{1160}\x{1680}\x{17B4}\x{17B5}\x{180E}\x{2000}-\x{200F}\x{2028}\x{2029}'
         . '\x{202F}\x{205F}-\x{2065}\x{206A}-\x{206F}\x{2800}\x{3000}\x{3164}\x{FEFF}\x{FFA0}\x{1D159}\x{1D173}-\x{1D17A}\x{E0020}]';
     /** Decoded bytes that hold one of these are no text. */
     private const CONTROLS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F";
     private const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-';
-    private const SHORTEST_BASE64 = 8;
+    public const SHORTEST_BASE64 = 8;
     /** Texts with the look of an attack that are spelled in every way. After them each is spelled in the last way only. */
     private const MOST_SPELLED = 1000;
     private const SHORTEST_PIECE = 3;
@@ -50,14 +50,17 @@ final class Inputs
      */
     private const EVERYDAY_PIECE = '/^(?:\(?([\'"`])' . self::NO_OPERATOR . '[\w .:@\x80-\xFF]+\1\)?'
         . '|[\'"`]?' . self::NO_OPERATOR . '[\w\x80-\xFF]+[\'"`]?|(?:count|max|min|sum|avg|now|lower|upper|date|coalesce)\((?:\w*|\*)\)|(?:where )?1=1)$/Dis';
-    /** Path parameters start this early at the latest. */
-    private const MOST_SEGMENTS = 32;
 
     /** @var list<string> */
     private array $texts = [];
     /** @var list<string> words and numbers alone: no attack on a statement, but a host or a name in a template */
     private array $plain = [];
-    /** @var array<string, true> words in backticks: a name in SQL, but a command of its own in a shell */
+    /**
+     * What only a shell gives a meaning: words in backticks, a name in SQL, and texts with a new line at one end, which every
+     * other place is judged without.
+     *
+     * @var array<string, true>
+     */
     private array $ticked = [];
     /** @var list<string> as sent, LONG bytes or more */
     private array $long = [];
@@ -68,7 +71,6 @@ final class Inputs
     private int $bytes = 0;
     private int $spelled = 0;
     private int $kept = 0;
-    private string $overflow = '';
 
     private function __construct(private readonly int $seed)
     {
@@ -79,35 +81,6 @@ final class Inputs
         $inputs = new self(random_int(0, PHP_INT_MAX));
         $inputs->add($facts);
         return $inputs;
-    }
-
-    /** More that turned out to be the user's: the parameters of the route that was found, or a request inside this one. */
-    public function add(mixed $sent): void
-    {
-        if (!$sent instanceof Facts) {
-            $this->walk($sent, 0);
-            return;
-        }
-        $this->walk($sent->query, 0);
-        $this->walk($sent->body, 0);
-        $this->walk($sent->pairs, 0);
-        $this->text($sent->text, 0);
-        $this->path($sent->path);
-        $this->text($sent->target, 0);
-        $this->walk(Facts::pairs(explode('?', $sent->target, 2)[1] ?? ''), 0);
-        $this->walk($sent->cookies, 0);
-        foreach ($sent->files as $file) {
-            $this->walk([$file->field, $file->name, $file->folders, $file->type], 0);
-        }
-        foreach ($sent->headers as $name => $value) {
-            if ($name !== 'cookie') {
-                $this->text($value, 0); // apps log the browser, the address before the proxy... and build queries from them
-            }
-            if ($name === 'authorization' && strncasecmp($value, 'basic ', 6) === 0) {
-                $this->walk(explode(':', (string) base64_decode(substr($value, 6)), 2), 0);
-            }
-        }
-        $this->overflow = $this->overflow === '' ? $sent->overflow : $this->overflow;
     }
 
     /** @return list<string> all but the long ones */
@@ -161,51 +134,23 @@ final class Inputs
         return $this->overflow;
     }
 
-    private function path(string $path): void
+    protected function number(int|float $sent): void
     {
-        $this->text(rawurldecode($path), 0);
-        $segments = explode('/', trim($path, '/'));
-        foreach ($segments as $segment) {
-            $this->text(rawurldecode($segment), 0);
-        }
-        // a parameter may take in the rest of the path, slashes and all: /page/{slug} with slug = .*
-        for ($i = 1; $i < min(count($segments) - 1, self::MOST_SEGMENTS); $i++) {
-            $this->text(rawurldecode(implode('/', array_slice($segments, $i))), 0);
-        }
-    }
-
-    private function walk(mixed $node, int $depth, int $decoded = 0): void
-    {
-        if ($this->overflow !== '') {
-            return;
-        }
-        if ($depth > self::MOST_DEPTH) {
-            $this->overflow = 'too-deep';
-        } elseif (is_string($node)) {
-            $this->text($node, $decoded);
-        } elseif (is_int($node) || is_float($node)) {
-            if ($node < 0 || is_float($node)) {
-                $this->keep((string) $node); // 5 is one number wherever it stands, and never an attack
-            } else {
-                $this->plain[] = (string) $node;
-            }
-        } elseif (is_array($node) || $node instanceof \stdClass) {
-            foreach ((array) $node as $key => $value) {
-                if (is_string($key)) {
-                    $this->text($key, $decoded);
-                }
-                $this->walk($value, $depth + 1, $decoded);
-            }
+        if ($sent < 0 || is_float($sent)) {
+            $this->keep((string) $sent); // 5 is one number wherever it stands, and never an attack
+        } else {
+            $this->plain[] = (string) $sent;
         }
     }
 
     /** A text, and what the usual functions make of it: apps tidy and decode a value before they use it. */
-    private function text(string $sent, int $decoded): void
+    protected function text(string $sent, int $decoded): void
     {
         $text = self::trimmed($sent);
         if ($text === '' || $this->overflow !== '') {
             return;
         }
+        $this->edged($sent, $text);
         if (self::isPlain($text)) {
             $this->plain[] = $text;
             foreach (self::decoded($text) as $form) {
@@ -231,11 +176,11 @@ final class Inputs
         } else {
             $forms = $this->forms($readings);
         }
-        foreach ($forms as $form) {
+        foreach ($forms as $json => $form) {
             if (strlen($form) < self::LONG) {
                 $this->keep($form);
             }
-            if ($decoded < self::MOST_DECODING && ($form[0] === '{' || $form[0] === '[')) {
+            if ($json && $decoded < self::MOST_DECODING && ($form[0] === '{' || $form[0] === '[')) {
                 $this->json($form, $decoded + 1);
             }
             if ($this->overflow !== '') {
@@ -274,16 +219,48 @@ final class Inputs
     private function forms(array $readings): iterable
     {
         foreach ($readings as $reading) {
-            yield $reading;
-            foreach (self::tidied($reading) as $form) {
+            yield true => $reading;
+            foreach (self::tidied($reading) as $json => $form) {
                 $form = self::trimmed($form);
                 if ($form !== '' && $form !== $reading) {
-                    yield $form;
+                    yield $json => $form;
                 }
             }
-            yield from Rewritten::spaced($reading);
-            $this->spelled += Rewritten::isSpelled($reading) ? 1 : 0;
-            yield from Rewritten::kept($reading, $this->spelled <= self::MOST_SPELLED);
+            foreach (Rewritten::spaced($reading) as $form) {
+                yield false => $form;
+            }
+            foreach (Rewritten::kept($reading, $spelled = Rewritten::isSpelled($reading), $this->spelled + (int) $spelled <= self::MOST_SPELLED) as $form) {
+                yield false => $form;
+            }
+            $this->spelled += (int) $spelled;
+        }
+    }
+
+    /** A new line that trimmed() took off ends a command and starts the next: kept with the blanks at that end alone. */
+    private function edged(string $sent, string $text): void
+    {
+        if ($text === '' || strlen($sent) === strlen($text) || strpbrk($sent, "\n\r") === false) {
+            return;
+        }
+        $first = rtrim($sent, self::EDGE);
+        $last = ltrim($sent, self::EDGE);
+        if (strcspn($first, "\n\r") < strspn($first, self::EDGE)) {
+            $this->shellOnly($first);
+        }
+        if (strpbrk(substr($last, strlen(rtrim($last, self::EDGE))), "\n\r") !== false) {
+            $this->shellOnly($last);
+        }
+    }
+
+    private function shellOnly(string $text): void
+    {
+        if (isset($this->ticked[$text])) {
+            return;
+        }
+        $this->ticked[$text] = true;
+        $this->kept += self::TEXT_BYTES + strlen($text);
+        if (count($this->ticked) > self::MOST_TICKED || $this->kept > self::MOST_KEPT) {
+            $this->overflow = 'too-many-values';
         }
     }
 
@@ -293,8 +270,9 @@ final class Inputs
         $readings = [$text];
         for ($i = 0, $level = 0; $level < self::MOST_DECODING; $level++) {
             for ($end = count($readings); $i < $end; $i++) {
-                foreach (self::decoded($readings[$i]) as $form) {
-                    $form = self::trimmed($form);
+                foreach (self::decoded($readings[$i]) as $whole) {
+                    $form = self::trimmed($whole);
+                    $this->edged($whole, $form);
                     if ($form !== '' && !in_array($form, $readings, true)) {
                         $readings[] = $form;
                     }
@@ -304,8 +282,14 @@ final class Inputs
         return $readings;
     }
 
-    /** @return iterable<string> */
-    private static function decoded(string $text): iterable
+    /** Does decoded() try anything on it? */
+    public static function isEncoded(string $text): bool
+    {
+        return strpbrk($text, '%+&') !== false || (strlen($text) >= self::SHORTEST_BASE64 && strspn($text, self::BASE64) >= strlen(rtrim($text, '=')));
+    }
+
+    /** @return iterable<string> what it may have been encoded from */
+    public static function decoded(string $text): iterable
     {
         if (strpbrk($text, '%+') !== false) {
             yield urldecode($text);
@@ -326,31 +310,31 @@ final class Inputs
     {
         $backslash = str_contains($text, '\\');
         if ($backslash) {
-            yield stripslashes($text);
+            yield true => stripslashes($text);
         }
         if (str_contains($text, '<')) {
-            yield strip_tags($text);
+            yield true => strip_tags($text);
         }
         if (strpbrk($text, '%_') !== false) {
-            yield addcslashes($text, '%_'); // for LIKE
+            yield false => addcslashes($text, '%_'); // for LIKE
             if ($backslash) {
-                yield addcslashes($text, '%_\\');
+                yield false => addcslashes($text, '%_\\');
             }
         }
         // escaped for another server: \' ends a string on PostgreSQL and SQLite, and \'' on MySQL
         if (strpbrk($text, '\'"') !== false) {
-            yield addslashes($text);
+            yield false => addslashes($text);
             if ($backslash) {
-                yield str_replace("'", "''", $text);
+                yield false => str_replace("'", "''", $text);
             }
             if ($backslash || str_contains($text, '"')) {
-                yield str_replace("'", "\\'", $text); // that one sign alone
+                yield false => str_replace("'", "\\'", $text); // that one sign alone
             }
         }
         // letters beyond ASCII change their bytes with their case. ASCII ones are compared without it.
         if (function_exists('mb_strtolower') && preg_match('/[\x80-\xFF]/', $text) !== 0) {
-            yield mb_strtolower($text, 'UTF-8');
-            yield mb_strtoupper($text, 'UTF-8');
+            yield false => mb_strtolower($text, 'UTF-8');
+            yield false => mb_strtoupper($text, 'UTF-8');
         }
     }
 
@@ -361,16 +345,20 @@ final class Inputs
     private function shorter(array $readings): iterable
     {
         foreach ($readings as $reading) {
-            yield $reading;
+            yield true => $reading;
             if (str_contains($reading, '<') && ($form = self::trimmed(strip_tags($reading))) !== '') {
-                yield $form;
+                yield true => $form;
             }
             if (str_contains('{[', $reading[0]) && ($form = stripslashes($reading)) !== $reading) {
-                yield $form;
+                yield true => $form;
             }
-            yield from Rewritten::spaced($reading);
-            $this->spelled += Rewritten::isSpelled($reading) ? 1 : 0;
-            yield from Rewritten::kept($reading, $this->spelled <= self::MOST_SPELLED);
+            foreach (Rewritten::spaced($reading) as $form) {
+                yield false => $form;
+            }
+            foreach (Rewritten::kept($reading, $spelled = Rewritten::isSpelled($reading), $this->spelled + (int) $spelled <= self::MOST_SPELLED) as $form) {
+                yield false => $form;
+            }
+            $this->spelled += (int) $spelled;
         }
     }
 
@@ -445,10 +433,16 @@ final class Inputs
             : unpack('q', hash('xxh3', $text, true, ['seed' => $this->seed]))[1];
     }
 
-    private static function trimmed(string $text): string
+    /** Is this sign, by its first two bytes, none of the BLANK beyond ASCII? Known for ASCII and nearly all of Arabic. */
+    private static function isSolid(string $lead, string $next): bool
     {
-        $plain = trim($text, " \n\r\t\v\f\0");
-        if ($plain === '' || ($plain[0] < "\x80" && $plain[-1] < "\x80")) {
+        return ($lead !== '' && $lead < "\x80") || $lead === "\xD9" || ($lead === "\xD8" && $next !== "\x9C");
+    }
+
+    public static function trimmed(string $text): string
+    {
+        $plain = trim($text, self::EDGE);
+        if ($plain === '' || (self::isSolid($plain[0], $plain[1] ?? '') && ($plain[-1] < "\x80" || self::isSolid($plain[-2] ?? '', $plain[-1])))) {
             return $plain;
         }
         // the last part begins only at the first blank of a run, which keeps it linear

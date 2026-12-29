@@ -10,6 +10,7 @@ namespace Wiqa;
  */
 final class Visit
 {
+    public const FOR_GOOD = -1;
     private const MOST_PASSED = 1_000;
 
     private static ?self $current = null;
@@ -30,12 +31,15 @@ final class Visit
     private readonly ?array $spared;
 
     private ?Inputs $inputs = null;
+    private ?Glance $glance = null;
     private ?Finding $blocked = null;
     private bool $attacked = false;
     /** @var list<Facts> of this request and those inside it */
     private array $sent;
     /** @var list<mixed> what came to light since the texts were read */
     private array $more = [];
+    /** @var list<mixed> all of that */
+    private array $added = [];
     private int $depth = 0;
     private ?object $closer = null;
     /** @var array<string, true> */
@@ -44,6 +48,8 @@ final class Visit
     private array $derived = [];
     /** @var array<string, int> */
     private array $passed = [];
+    /** @var array{string, string, int}|null the statement that passed last, its dialect and by how much: apps run one in a loop */
+    private ?array $last = null;
     private readonly int $seed;
     private ?string $reference = null;
 
@@ -132,12 +138,14 @@ final class Visit
     /** More that the user sent: route parameters, or the Facts of a request inside this one. */
     public function add(mixed $sent): void
     {
-        $this->more[] = $sent;
+        $this->more[] = $this->added[] = $sent;
         if ($sent instanceof Facts) {
             $this->sent[] = $sent;
         }
         $this->derived = [];
         $this->passed = [];
+        $this->last = null;
+        $this->glance = null;
     }
 
     /** @return list<Facts> */
@@ -183,6 +191,19 @@ final class Visit
         return $this->inputs;
     }
 
+    /** Could anything the user sent change this statement? False is certain, and spares making the inputs(). */
+    public function mayChange(string $sql): bool
+    {
+        if ($this->glance === null) {
+            $this->glance = new Glance();
+            $this->glance->add($this->facts);
+            foreach ($this->added as $sent) {
+                $this->glance->add($sent);
+            }
+        }
+        return $this->glance->mayChange($sql);
+    }
+
     /**
      * The user's texts as one check needs them, worked out once per request.
      *
@@ -194,6 +215,18 @@ final class Visit
     {
         $inputs = $this->inputs();
         return $this->derived[$name] ??= $build($inputs->strings(), $inputs);
+    }
+
+    /**
+     * What a check makes of the request itself, not of the texts in it, worked out once.
+     *
+     * @template T
+     * @param callable(): T $build
+     * @return T
+     */
+    public function once(string $name, callable $build): mixed
+    {
+        return $this->derived[$name] ??= $build();
     }
 
     /**
@@ -231,12 +264,25 @@ final class Visit
         return $this->passed[$this->mark($text)] ?? null;
     }
 
-    public function pass(string $text): void
+    /** @param int $by how much of it, or FOR_GOOD when nothing that is read back can change the answer */
+    public function pass(string $text, int $by): void
     {
         $mark = $this->mark($text);
         if (count($this->passed) < self::MOST_PASSED || isset($this->passed[$mark])) {
-            $this->passed[$mark] = $this->stored->count();
+            $this->passed[$mark] = $by;
         }
+    }
+
+    /** Is this the very statement that passed a moment ago, with nothing read back since that could change the answer? */
+    public function isAgain(string $sql, string $dialect): bool
+    {
+        return $this->last !== null && $this->last[0] === $sql && $this->last[1] === $dialect && ($this->last[2] === self::FOR_GOOD || $this->last[2] === $this->stored->count());
+    }
+
+    public function passStatement(string $sql, string $dialect, int $by): void
+    {
+        $this->last = [$sql, $dialect, $by];
+        $this->pass("$dialect $sql", $by);
     }
 
     /** The first finding that stopped a call, or null. */

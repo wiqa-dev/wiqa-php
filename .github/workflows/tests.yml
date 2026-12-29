@@ -78,3 +78,20 @@ jobs:
           extensions: pdo_sqlite
           coverage: none
       - run: sh tests/smoke/laravel.sh
+
+  # the page without a framework behind the servers most sites use
+  servers:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [nginx-fpm, apache-fpm, apache-mod]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -q -y nginx apache2 php8.3-cli php8.3-fpm php8.3-sqlite3 php8.3-curl php8.3-mbstring php8.3-xml libapache2-mod-php8.3
+      - run: sudo update-alternatives --set php /usr/bin/php8.3
+      - run: composer update --no-interaction --no-progress
+      - run: sh tests/smoke/servers.sh ${{ matrix.kind }}
+        env:
+          PHP_FPM_BIN: /usr/sbin/php-fpm8.3
+          PHP_MODULE: /usr/lib/apache2/modules/libphp8.3.so

@@ -7,6 +7,7 @@ namespace Wiqa\Guard;
 use Wiqa\Engine\Many;
 use Wiqa\Engine\Sql;
 use Wiqa\Finding;
+use Wiqa\ReadBack;
 use Wiqa\Visit;
 
 /** Judges a statement right before the database gets it. */
@@ -40,21 +41,25 @@ final class SqlGuard
     /** @param string $dialect from dialect() */
     public static function check(string $sql, string $dialect): void
     {
+        if (Visit::current()?->isAgain($sql, $dialect) === true) {
+            return;
+        }
         Visit::judge('sql', static function (Visit $visit) use ($sql, $dialect): void {
             $judged = $visit->passed("$dialect $sql");
-            if ($judged === $visit->stored->count()) {
+            if ($judged === Visit::FOR_GOOD || ($judged !== null && $judged === $visit->stored->count())) {
                 return;
             }
-            $finding = $judged === null ? Sql::check($sql, self::judged($visit), $dialect, true, self::long($visit, strlen($sql))) : null;
+            $finding = $judged === null && $visit->mayChange($sql) ? Sql::check($sql, self::judged($visit), $dialect, true, self::long($visit, strlen($sql))) : null;
             if ($finding !== null && !$visit->handle($finding)) {
                 return;
             }
-            $stored = self::worth($visit->notSent($visit->stored->within($sql, $judged ?? 0)));
+            $asksStored = ReadBack::mayStandIn($sql);
+            $stored = $asksStored ? self::worth($visit->notSent($visit->stored->within($sql, $judged ?? 0))) : [];
             $second = $stored === [] ? null : Sql::check($sql, $stored, $dialect, true);
             if ($second !== null) {
                 $visit->handle(new Finding('second-order-injection', $second->location, $second->kind));
             } elseif ($finding === null) {
-                $visit->pass("$dialect $sql");
+                $visit->passStatement($sql, $dialect, $asksStored ? $visit->stored->count() : Visit::FOR_GOOD);
             }
         });
     }
