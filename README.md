@@ -266,7 +266,14 @@ Found a way past Wiqa? Please report it privately. See [SECURITY.md](SECURITY.md
 
 ## Tests
 
-`vendor/bin/phpunit` runs 510 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for 0.4.0:
+`vendor/bin/phpunit` runs 512 tests; 24 of them need `WIQA_MYSQL` and `WIQA_PGSQL` to name real servers. What was run for 0.4.1:
+
+- all of them, on PHP 8.2 to 8.6, and those for the database servers on MySQL and PostgreSQL;
+- a page without a framework behind nginx with PHP-FPM, Apache with PHP-FPM and Apache with its own PHP module, each with opcache (`tests/smoke/servers.sh`);
+- 381,791 attacks and ordinary texts from public collections, compared with 0.4.0: the same answers; 84,244 Arabic texts: none refused;
+- the package installed in an empty Laravel app (`tests/smoke/laravel.sh`).
+
+Run for 0.4.0 and not again:
 
 - all of them, on PHP 8.2 to 8.6, and those for the database servers on MySQL and PostgreSQL;
 - a page without a framework behind nginx with PHP-FPM, Apache with PHP-FPM and Apache with its own PHP module (`tests/smoke/servers.sh`);
