@@ -41,6 +41,9 @@ final class SqlGuard
     /** @param string $dialect from dialect() */
     public static function check(string $sql, string $dialect): void
     {
+        if (Visit::current()?->isAgain($sql, $dialect) === true) {
+            return;
+        }
         Visit::judge('sql', static function (Visit $visit) use ($sql, $dialect): void {
             $judged = $visit->passed("$dialect $sql");
             if ($judged === Visit::FOR_GOOD || ($judged !== null && $judged === $visit->stored->count())) {
@@ -56,7 +59,7 @@ final class SqlGuard
             if ($second !== null) {
                 $visit->handle(new Finding('second-order-injection', $second->location, $second->kind));
             } elseif ($finding === null) {
-                $visit->pass("$dialect $sql", $asksStored ? $visit->stored->count() : Visit::FOR_GOOD);
+                $visit->passStatement($sql, $dialect, $asksStored ? $visit->stored->count() : Visit::FOR_GOOD);
             }
         });
     }

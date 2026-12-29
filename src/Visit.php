@@ -48,6 +48,8 @@ final class Visit
     private array $derived = [];
     /** @var array<string, int> */
     private array $passed = [];
+    /** @var array{string, string, int}|null the statement that passed last, its dialect and by how much: apps run one in a loop */
+    private ?array $last = null;
     private readonly int $seed;
     private ?string $reference = null;
 
@@ -142,6 +144,7 @@ final class Visit
         }
         $this->derived = [];
         $this->passed = [];
+        $this->last = null;
         $this->glance = null;
     }
 
@@ -268,6 +271,18 @@ final class Visit
         if (count($this->passed) < self::MOST_PASSED || isset($this->passed[$mark])) {
             $this->passed[$mark] = $by;
         }
+    }
+
+    /** Is this the very statement that passed a moment ago, with nothing read back since that could change the answer? */
+    public function isAgain(string $sql, string $dialect): bool
+    {
+        return $this->last !== null && $this->last[0] === $sql && $this->last[1] === $dialect && ($this->last[2] === self::FOR_GOOD || $this->last[2] === $this->stored->count());
+    }
+
+    public function passStatement(string $sql, string $dialect, int $by): void
+    {
+        $this->last = [$sql, $dialect, $by];
+        $this->pass("$dialect $sql", $by);
     }
 
     /** The first finding that stopped a call, or null. */
