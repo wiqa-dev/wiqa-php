@@ -61,7 +61,11 @@ final class Wiqa
     {
         static $asked = false;
         if (!$asked && PHP_SAPI !== 'cli' && filter_var(ini_get('opcache.enable'), FILTER_VALIDATE_BOOL)) {
-            @include __DIR__ . '/../lib/together.php';
+            try {
+                @include __DIR__ . '/../lib/together.php';
+            } catch (\Throwable) {
+                // the files in src have the same classes, and are read when one is needed
+            }
         }
         $asked = true;
     }

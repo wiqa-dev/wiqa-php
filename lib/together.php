@@ -2491,7 +2491,7 @@ use PDOStatement;
 use Wiqa\Guard\DatabaseGuard;
 use Wiqa\Visit;
 
-if (!\trait_exists('Wiqa\Pdo\Guarded', false)) {
+if (\class_exists('PDO', false) && !\trait_exists('Wiqa\Pdo\Guarded', false)) {
 /** What a guarded connection does besides being a PDO: every statement is judged right before the server gets it. */
 trait Guarded
 {
@@ -2555,7 +2555,7 @@ trait Guarded
 
 namespace Wiqa\Pdo;
 
-if (!\class_exists('Wiqa\Pdo\Pdo', false)) {
+if (\class_exists('PDO', false) && !\class_exists('Wiqa\Pdo\Pdo', false)) {
 /**
  * PDO with Wiqa in front of the server: write new \Wiqa\Pdo\Pdo(...) where the app has new \PDO(...). It takes the same
  * arguments and is a \PDO wherever one is asked for.
@@ -2584,7 +2584,7 @@ class Pdo extends \PDO
 
 namespace Wiqa\Pdo;
 
-if (!\class_exists('Wiqa\Pdo\Link', false)) {
+if (\class_exists('PDO', false) && !\class_exists('Wiqa\Pdo\Link', false)) {
 /** The connection a statement belongs to. Held weakly: a connection that waits for its own statements would never close. */
 final class Link
 {
@@ -2609,7 +2609,7 @@ use PDO as BasePdo;
 use Wiqa\Guard\DatabaseGuard;
 use Wiqa\Visit;
 
-if (!\class_exists('Wiqa\Pdo\Statement', false)) {
+if (\class_exists('PDO', false) && !\class_exists('Wiqa\Pdo\Statement', false)) {
 /** Knows what is bound to it, which is judged when it runs, and keeps the texts that are read back. */
 class Statement extends \PDOStatement
 {
@@ -2715,7 +2715,7 @@ class Statement extends \PDOStatement
 
 namespace Wiqa\Pdo;
 
-if (!\class_exists('Wiqa\Pdo\Question', false)) {
+if (\class_exists('PDO', false) && !\class_exists('Wiqa\Pdo\Question', false)) {
 /** Asks who owns a record, on the app's own connection and in its own transaction. */
 final readonly class Question
 {
