@@ -26,6 +26,7 @@ final readonly class Options
     public array $internalHosts;
     public HtmlFields $htmlFields;
     public Paths $paths;
+    public LoggedPath $loggedPath;
     public ?string $clientIpHeader;
     public string $stateDir;
 
@@ -35,6 +36,7 @@ final readonly class Options
      * @param list<string> $internalHosts
      * @param array<string, list<string>> $htmlFields
      * @param array<string, string|list<string>> $paths
+     * @param list<string> $hidePaths
      */
     public function __construct(
         public string $mode = 'monitor',
@@ -57,6 +59,7 @@ final readonly class Options
         array $internalHosts = [],
         array $htmlFields = [],
         array $paths = [],
+        array $hidePaths = [],
         public bool $nativeCalls = true,
         ?string $stateDir = null,
     ) {
@@ -68,6 +71,7 @@ final readonly class Options
         $this->internalHosts = HostGuard::declared($internalHosts);
         $this->htmlFields = new HtmlFields($htmlFields);
         $this->paths = new Paths($paths);
+        $this->loggedPath = new LoggedPath($hidePaths);
         $this->clientIpHeader = $clientIpHeader === null || $clientIpHeader === '' ? null : strtolower($clientIpHeader);
         $this->stateDir = $stateDir ?? sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'wiqa-' . substr(hash('sha256', __DIR__), 0, 16);
     }

@@ -47,6 +47,10 @@ return [
     // ['/webhooks/github' => 'monitor', '/admin/posts/*' => ['xss']].
     'paths' => [],
 
+    // Links with a secret in them, for the log: what stands in the place of "*" is written as ***. Those after a word like
+    // reset, verify or invite, and long random ones, are hidden already: ['/share/*'].
+    'hidePaths' => [],
+
     // Judge PHP's own exec(), fopen(), curl_init(), mysqli_query()... where the classes of the app call them.
     'nativeCalls' => true,
 ];
