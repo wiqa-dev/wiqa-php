@@ -59,9 +59,9 @@ final readonly class Options
         array $internalHosts = [],
         array $htmlFields = [],
         array $paths = [],
-        array $hidePaths = [],
         public bool $nativeCalls = true,
         ?string $stateDir = null,
+        array $hidePaths = [],
     ) {
         self::oneOf('mode', $mode, self::MODES);
         self::oneOf('crossSite', $crossSite, self::CROSS_SITE);
