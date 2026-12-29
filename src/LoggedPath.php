@@ -17,10 +17,10 @@ final class LoggedPath
     private const BEFORE_A_SECRET = '/(?:^|[-_.])(?:resets?|tokens?|verify|verification|confirm|confirmation|activate|activation|invite|invites|invitations?'
         . '|magic[-_]?link|unsubscribe|recover|recovery|secrets?|otp|api[-_]?keys?|sessions?)(?:$|[-_.])/iD';
     private const UUID = '/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i';
-    private const LONG = '/(?=[0-9]*[A-Za-z])(?=[A-Za-z]*[0-9])[A-Za-z0-9]{16}/';
-    /** Letters and numbers that take turns, which "iphone15pro" does not do: a secret written with - and _ in between. */
-    private const MIXED = '/(?=[A-Za-z0-9]{6})(?:[A-Za-z]+[0-9]+[A-Za-z]+[0-9]|[0-9]+[A-Za-z]+[0-9]+[A-Za-z])/';
-    private const SHORTEST_MIXED = 16;
+    private const RUNS = '/[A-Za-z0-9]{6,}/';
+    private const TURNS = '/[A-Za-z]+|[0-9]+/';
+    /** A secret in one piece, or the shortest written with - and _ in between. */
+    private const LONG = 16;
 
     /** @var list<list<string>> */
     private array $rules;
@@ -69,8 +69,17 @@ final class LoggedPath
 
     private static function looksRandom(string $part): bool
     {
-        $text = (string) preg_replace('/%[0-9A-Fa-f]{2}/', '-', $part); // a letter of another alphabet
-        return preg_match(self::UUID, $text) === 1 || preg_match(self::LONG, $text) === 1
-            || (strlen($text) >= self::SHORTEST_MIXED && preg_match(self::MIXED, $text) === 1);
+        $text = (string) preg_replace('/%[0-9A-Fa-f]{2}|[\xC0-\xFF][\x80-\xBF]*/', '-', $part); // a letter of another alphabet
+        if (preg_match(self::UUID, $text) === 1) {
+            return true;
+        }
+        preg_match_all(self::RUNS, $text, $runs);
+        foreach ($runs[0] as $run) {
+            $turns = (int) preg_match_all(self::TURNS, $run); // letters and numbers take turns more often than in "iphone15pro"
+            if ($turns > 1 && (strlen($run) >= self::LONG || ($turns > 3 && strlen($text) >= self::LONG))) {
+                return true;
+            }
+        }
+        return false;
     }
 }
