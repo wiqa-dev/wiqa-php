@@ -22,6 +22,14 @@ final class Rewritten
     /** Between the app's own quotes these join a text to the statement. */
     private const OPERATORS = 'or|and|xor|not|is|in|i?like|rlike|regexp|glob|match|between|div|mod|collate';
     private const CLAUSES = 'union|select|insert|update|delete|drop|exec|execute|having|order|group|limit|into|from|where';
+    private const HAS_LETTER = '/' . self::W . '/i';
+    /** More than "between 5 and 6". */
+    private const HAS_WORD = '/(?<!' . self::W . ')(?!(?:between|and|\d+)(?!' . self::W . '))' . self::W . '/i';
+    private const HAS_OPERATOR = '/(?<!' . self::W . ')(?:' . self::OPERATORS . ')(?!' . self::W . ')/i';
+    private const HAS_CLAUSE = '/(?<!' . self::W . ')(?:' . self::OPERATORS . '|' . self::CLAUSES . ')(?!' . self::W . ')/i';
+    private const HAS_FUNCTION = '/(?<!' . self::W . ')(?:' . self::FUNCTIONS . ')\s*+\(/i';
+    private const HAS_NEXT = '/;[^;]*' . self::W . '/i';
+    private const HAS_NUMBER = '/^\d+(?!' . self::W . ')/i';
     /** Functions no app writes with a name people use: they wait, read files or tell about the server. */
     private const FUNCTIONS = 'sleep|pg_sleep|benchmark|extractvalue|updatexml|load_file|load_extension|randomblob|pg_read_file|xp_cmdshell'
         . '|version|database|user|current_setting|char|chr|ascii|substr|substring';
@@ -51,10 +59,11 @@ final class Rewritten
     /**
      * What stays of an attack when the app changes the name before it, cuts the text, or stores it in another spelling.
      *
+     * @param bool $spelled what isSpelled() says of it
      * @param bool $every in every spelling, or only in the one with all changes
      * @return iterable<string> none empty
      */
-    public static function kept(string $text, bool $every): iterable
+    public static function kept(string $text, bool $spelled, bool $every): iterable
     {
         $tails = [ltrim($text, '0@+$')];
         if ($tails[0] === $text || preg_match('/^\w/', $tails[0]) !== 1) {
@@ -70,24 +79,35 @@ final class Rewritten
             $tails[] = $until[0];
         }
         $quoted = strpbrk($text, '\'"`') !== false;
-        $letters = preg_match_all('/./us', substr($text, 0, self::MOST_CUT), $all) > 0 ? $all[0] : [];
+        // a text without any of these signs is no attack where it is cut
+        $letters = ($quoted || strpbrk($text, ';|&$<>') !== false) && preg_match_all('/./us', substr($text, 0, self::MOST_CUT), $all) > 0 ? $all[0] : [];
         if ($quoted && strlen($text) <= self::LONGEST_SPELLED && $letters !== []) {
             $tails[] = implode('', array_reverse($letters));
         }
+        $count = count($letters);
+        $cut = '';
+        $last = 0;
         foreach (self::CUTS as $most) {
-            if (count($letters) <= $most) {
+            if ($count <= $most) {
                 break;
             }
-            $cut = implode('', array_slice($letters, 0, $most));
+            for (; $last < $most; $last++) {
+                $cut .= $letters[$last];
+            }
             $tails[] = self::fromTheQuote($cut);
             // "a > file", but not "price < 100 and"
             if (preg_match('/[;|&`$]|[<>]\s*+[^\s\d=<>]/', $cut) === 1 && self::runs($cut)) {
                 $tails[] = $cut; // without a quote it is a piece of a statement that people may write too: "(a = 1 or"
             }
         }
-        foreach ([...$tails, ...self::spellings($text, $every)] as $form) {
+        $seen = ['' => true, $text => true];
+        foreach ($spelled ? [...$tails, ...self::spellings($text, $every)] : $tails as $form) {
             $form = trim($form);
-            if ($form !== '' && $form !== $text && self::acts($form)) {
+            if (isset($seen[$form])) {
+                continue;
+            }
+            $seen[$form] = true;
+            if (self::acts($form)) {
                 yield $form;
             }
         }
@@ -96,7 +116,7 @@ final class Rewritten
     /** Is it one of the texts that kept() spells in other ways? */
     public static function isSpelled(string $text): bool
     {
-        return preg_match('/[\x80-\xFF]/', $text) === 1 && strlen($text) <= self::LONGEST_SPELLED && self::acts(strtr($text, Spelling::ascii()));
+        return preg_match('/[\x80-\xFF]/', $text) === 1 && strlen($text) <= self::LONGEST_SPELLED && self::acts(Spelling::ascii($text));
     }
 
     private static function fromTheQuote(string $text): string
@@ -107,13 +127,10 @@ final class Rewritten
     /** @return list<string> */
     private static function spellings(string $text, bool $every): array
     {
-        if (!self::isSpelled($text)) {
-            return [];
-        }
         $all = [$text];
-        foreach (Spelling::changes() as $change) {
+        for ($change = 0; $change < Spelling::CHANGES; $change++) {
             foreach ($all as $spelling) {
-                $changed = strtr($spelling, $change);
+                $changed = Spelling::changed($spelling, $change);
                 if (!in_array($changed, $all, true)) {
                     $all[] = $changed;
                 }
@@ -131,8 +148,7 @@ final class Rewritten
     /** Could this text be an SQL injection by itself? */
     public static function injects(string $text): bool
     {
-        $has = static fn (string $pattern): bool => preg_match("/$pattern/i", $text) !== 0; // a failure is no "no"
-        $word = static fn (string $words): bool => $has('(?<!' . self::W . ")(?:$words)(?!" . self::W . ')');
+        // preg_match() !== 0 throughout: a failure is no "no"
         if (strpbrk($text, '\'"`') !== false) {
             return !self::isQuotedName($text);
         }
@@ -141,23 +157,28 @@ final class Rewritten
         }
         // something before them that ends, or something after them that starts
         if (str_contains($text, '--') || str_contains($text, '#') || str_contains($text, '||')) {
-            return $has(self::W) && $text[0] !== '-' && $text[0] !== '#';
+            return $text[0] !== '-' && $text[0] !== '#' && preg_match(self::HAS_LETTER, $text) !== 0;
         }
-        if ($has(';[^;]*' . self::W)) {
+        if (str_contains($text, ';') && preg_match(self::HAS_NEXT, $text) !== 0) {
             return true;
         }
         $compares = strpbrk($text, '=<>') !== false;
-        if (!$compares && !str_contains($text, '(') && !$has('(?<!' . self::W . ')(?!(?:between|and|\d+)(?!' . self::W . '))' . self::W)) {
+        if (!$compares && !str_contains($text, '(') && preg_match(self::HAS_WORD, $text) === 0) {
             return false; // between 5 and 6
         }
-        if ($has('^\d+(?!' . self::W . ')') && $word(self::OPERATORS)) {
+        if (preg_match(self::HAS_NUMBER, $text) !== 0 && preg_match(self::HAS_OPERATOR, $text) !== 0) {
             return true;
         }
-        return (($compares || strpbrk($text, '0123456789') !== false) && $word('or|and|xor|having'))
-            || ($word('select') && ($word('union') || str_contains($text, '(')))
-            || ($word('waitfor') && $word('delay'))
-            || ($word('case') && $word('when') && $word('then'))
-            || $has('(?<!' . self::W . ')(?:' . self::FUNCTIONS . ')\s*+\(');
+        return (($compares || strpbrk($text, '0123456789') !== false) && self::has('/(?<!' . self::W . ')(?:or|and|xor|having)(?!' . self::W . ')/i', $text))
+            || (self::has('/(?<!' . self::W . ')(?:select)(?!' . self::W . ')/i', $text) && (self::has('/(?<!' . self::W . ')(?:union)(?!' . self::W . ')/i', $text) || str_contains($text, '(')))
+            || (self::has('/(?<!' . self::W . ')(?:waitfor)(?!' . self::W . ')/i', $text) && self::has('/(?<!' . self::W . ')(?:delay)(?!' . self::W . ')/i', $text))
+            || (self::has('/(?<!' . self::W . ')(?:case)(?!' . self::W . ')/i', $text) && self::has('/(?<!' . self::W . ')(?:when)(?!' . self::W . ')/i', $text) && self::has('/(?<!' . self::W . ')(?:then)(?!' . self::W . ')/i', $text))
+            || (str_contains($text, '(') && preg_match(self::HAS_FUNCTION, $text) !== 0);
+    }
+
+    private static function has(string $pattern, string $text): bool
+    {
+        return preg_match($pattern, $text) !== 0;
     }
 
     /** Could it make a shell do something by itself? "2>&1" and "$home" stand in commands of the app's own. */
@@ -179,7 +200,6 @@ final class Rewritten
             return false;
         }
         $whole = preg_match('/^[\'"`][^\'"`]++[\'"`]$/D', $text) === 1;
-        $words = self::OPERATORS . ($whole ? '' : '|' . self::CLAUSES);
-        return preg_match('/(?<!' . self::W . ")(?:$words)(?!" . self::W . ')/i', $text) === 0;
+        return preg_match($whole ? self::HAS_OPERATOR : self::HAS_CLAUSE, $text) === 0;
     }
 }

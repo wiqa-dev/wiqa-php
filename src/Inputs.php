@@ -238,11 +238,11 @@ final class Inputs
         } else {
             $forms = $this->forms($readings);
         }
-        foreach ($forms as $form) {
+        foreach ($forms as $json => $form) {
             if (strlen($form) < self::LONG) {
                 $this->keep($form);
             }
-            if ($decoded < self::MOST_DECODING && ($form[0] === '{' || $form[0] === '[')) {
+            if ($json && $decoded < self::MOST_DECODING && ($form[0] === '{' || $form[0] === '[')) {
                 $this->json($form, $decoded + 1);
             }
             if ($this->overflow !== '') {
@@ -281,16 +281,20 @@ final class Inputs
     private function forms(array $readings): iterable
     {
         foreach ($readings as $reading) {
-            yield $reading;
-            foreach (self::tidied($reading) as $form) {
+            yield true => $reading;
+            foreach (self::tidied($reading) as $json => $form) {
                 $form = self::trimmed($form);
                 if ($form !== '' && $form !== $reading) {
-                    yield $form;
+                    yield $json => $form;
                 }
             }
-            yield from Rewritten::spaced($reading);
-            $this->spelled += Rewritten::isSpelled($reading) ? 1 : 0;
-            yield from Rewritten::kept($reading, $this->spelled <= self::MOST_SPELLED);
+            foreach (Rewritten::spaced($reading) as $form) {
+                yield false => $form;
+            }
+            foreach (Rewritten::kept($reading, $spelled = Rewritten::isSpelled($reading), $this->spelled + (int) $spelled <= self::MOST_SPELLED) as $form) {
+                yield false => $form;
+            }
+            $this->spelled += (int) $spelled;
         }
     }
 
@@ -362,31 +366,31 @@ final class Inputs
     {
         $backslash = str_contains($text, '\\');
         if ($backslash) {
-            yield stripslashes($text);
+            yield true => stripslashes($text);
         }
         if (str_contains($text, '<')) {
-            yield strip_tags($text);
+            yield true => strip_tags($text);
         }
         if (strpbrk($text, '%_') !== false) {
-            yield addcslashes($text, '%_'); // for LIKE
+            yield false => addcslashes($text, '%_'); // for LIKE
             if ($backslash) {
-                yield addcslashes($text, '%_\\');
+                yield false => addcslashes($text, '%_\\');
             }
         }
         // escaped for another server: \' ends a string on PostgreSQL and SQLite, and \'' on MySQL
         if (strpbrk($text, '\'"') !== false) {
-            yield addslashes($text);
+            yield false => addslashes($text);
             if ($backslash) {
-                yield str_replace("'", "''", $text);
+                yield false => str_replace("'", "''", $text);
             }
             if ($backslash || str_contains($text, '"')) {
-                yield str_replace("'", "\\'", $text); // that one sign alone
+                yield false => str_replace("'", "\\'", $text); // that one sign alone
             }
         }
         // letters beyond ASCII change their bytes with their case. ASCII ones are compared without it.
         if (function_exists('mb_strtolower') && preg_match('/[\x80-\xFF]/', $text) !== 0) {
-            yield mb_strtolower($text, 'UTF-8');
-            yield mb_strtoupper($text, 'UTF-8');
+            yield false => mb_strtolower($text, 'UTF-8');
+            yield false => mb_strtoupper($text, 'UTF-8');
         }
     }
 
@@ -397,16 +401,20 @@ final class Inputs
     private function shorter(array $readings): iterable
     {
         foreach ($readings as $reading) {
-            yield $reading;
+            yield true => $reading;
             if (str_contains($reading, '<') && ($form = self::trimmed(strip_tags($reading))) !== '') {
-                yield $form;
+                yield true => $form;
             }
             if (str_contains('{[', $reading[0]) && ($form = stripslashes($reading)) !== $reading) {
-                yield $form;
+                yield true => $form;
             }
-            yield from Rewritten::spaced($reading);
-            $this->spelled += Rewritten::isSpelled($reading) ? 1 : 0;
-            yield from Rewritten::kept($reading, $this->spelled <= self::MOST_SPELLED);
+            foreach (Rewritten::spaced($reading) as $form) {
+                yield false => $form;
+            }
+            foreach (Rewritten::kept($reading, $spelled = Rewritten::isSpelled($reading), $this->spelled + (int) $spelled <= self::MOST_SPELLED) as $form) {
+                yield false => $form;
+            }
+            $this->spelled += (int) $spelled;
         }
     }
 
@@ -481,10 +489,16 @@ final class Inputs
             : unpack('q', hash('xxh3', $text, true, ['seed' => $this->seed]))[1];
     }
 
+    /** Is this sign, by its first two bytes, none of the BLANK beyond ASCII? Known for ASCII and nearly all of Arabic. */
+    private static function isSolid(string $lead, string $next): bool
+    {
+        return ($lead !== '' && $lead < "\x80") || $lead === "\xD9" || ($lead === "\xD8" && $next !== "\x9C");
+    }
+
     private static function trimmed(string $text): string
     {
         $plain = trim($text, self::EDGE);
-        if ($plain === '' || ($plain[0] < "\x80" && $plain[-1] < "\x80")) {
+        if ($plain === '' || (self::isSolid($plain[0], $plain[1] ?? '') && ($plain[-1] < "\x80" || self::isSolid($plain[-2] ?? '', $plain[-1])))) {
             return $plain;
         }
         // the last part begins only at the first blank of a run, which keeps it linear
