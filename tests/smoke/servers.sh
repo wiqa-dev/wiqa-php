@@ -89,7 +89,8 @@ start_apache() { # the lines that hand the page to PHP
         apache_site monitor 18081
         apache_site block 18082
     } > "$work/apache.conf"
-    apache2 -d "$work" -f "$work/apache.conf" -DFOREGROUND &
+    # in a session of its own: a stopping Apache signals its whole process group, which would be the caller's too
+    setsid apache2 -d "$work" -f "$work/apache.conf" -DFOREGROUND &
     pids="$pids $!"
 }
 
