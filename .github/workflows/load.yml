@@ -14,12 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo install --locked oha
-      - run: sudo apt-get update -q && sudo apt-get install -q -y nginx composer php8.3-cli php8.3-fpm php8.3-sqlite3 php8.3-opcache php8.3-curl php8.3-mbstring php8.3-xml
+      - run: sudo apt-get update -q && sudo apt-get install -q -y nginx composer php8.3-cli php8.3-fpm php8.3-sqlite3 php8.3-opcache php8.3-curl php8.3-mbstring php8.3-xml php-excimer
       - run: sudo update-alternatives --set php /usr/bin/php8.3
-      - run: bash .github/load/load.sh php "$GITHUB_WORKSPACE" "$RUNNER_TEMP/load-results"
-        env:
-          PHP_FPM_BIN: /usr/sbin/php-fpm8.3
-          NGINX_BIN: /usr/sbin/nginx
-      - name: Add results to summary
-        if: always()
-        run: if [ -f "$RUNNER_TEMP/load-results/php-load.md" ]; then cat "$RUNNER_TEMP/load-results/php-load.md" >> "$GITHUB_STEP_SUMMARY"; fi
+      - run: bash .github/load/profile.sh "$GITHUB_WORKSPACE"
