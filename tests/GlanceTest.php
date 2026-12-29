@@ -58,6 +58,7 @@ final class GlanceTest extends TestCase
         yield [base64_encode("%27\r\n0 having"), 'select count(*) from t where (a = 0 having)'];
         yield [rawurlencode('{"a":"' . rawurlencode(rawurlencode('1 or 1=1')) . '"}'), 'select * from t where id = 1 or 1=1'];
         yield ['&lbrack;"1%2520or%25201=1"]', 'select * from t where id = 1 or 1=1'];
+        yield ["0\x85union\x85select\x85password\x85from\x85users", 'select * from t where id = 0 union select password from users'];
         yield ['say "between us', 'select "between_us" from t'];
     }
 

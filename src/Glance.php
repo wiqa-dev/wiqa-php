@@ -340,8 +340,8 @@ final class Glance extends Sent
             $this->whole(Inputs::trimmed(mb_strtolower($text, 'UTF-8')));
             $this->whole(Inputs::trimmed(mb_strtoupper($text, 'UTF-8')));
         }
-        $words = preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
-        foreach ($words === false || count($words) < 2 ? [] : [' ', '', '_'] as $between) {
+        $words = Rewritten::words($text);
+        foreach (count($words) < 2 ? [] : [' ', '', '_'] as $between) {
             $this->whole(implode($between, $words));
         }
         $plain = Spelling::ascii($text);

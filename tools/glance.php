@@ -17,7 +17,7 @@ require __DIR__ . '/../vendor/autoload.php';
 mt_srand($seed);
 $words = ["'", "'", '"', '"', ' ', ' ', ' ', '  ', "\t", "\n", ',', ';', '|', '&', '<b>', '</b>', '%27', '%20', '%2527', '+', '&#39;', '&quot;', '\\', '%', '_', '(', ')',
     '=', '=', '--', '*', '.', '?', ':', '@', '0', '#', 'or', 'OR', 'and', 'union', 'select', 'from', 'from', 'where', 'order', 'by', 'limit', 'null', 'is', '1', '5', 'x', 'a', 'id',
-    'name', 'users', 'É', 'محمد', "\u{212A}", "\u{17F}", "\u{131}", "\u{FF1D}", "\u{2019}", "\u{A0}", "\u{200B}", "\u{661}", '`', '`', "\x01", '{"a":', '}', '[', ']', '\u0027', '\"'];
+    'name', 'users', 'É', 'محمد', "\u{212A}", "\u{17F}", "\u{131}", "\u{FF1D}", "\u{2019}", "\u{A0}", "\u{200B}", "\u{661}", '`', '`', "\x01", "\f", "\v", "\x85", "\xE9", '{"a":', '}', '[', ']', '\u0027', '\"'];
 $around = ['select * from users where id = %s', 'select * from users where id=%s and x = ?', 'select "id", "name" from "users" where "%s" = ?', 'select * from users %s', '%s',
     'select %s from users', "select * from users where name = '%s'", 'select * from `users` where `x` in (%s) limit 5', 'update users set a = ?, %s = ? where id = ?', 'x%sy', 'select "a%s" from "b"',
     "insert into users (a, b) values (?, %s);", 'select u.%s, u.id from users u', "delete\nfrom users\nwhere %s or id = ?", 'select 1 where %s'];
@@ -45,6 +45,9 @@ for ($i = 0; $i < $cases; $i++) {
     };
     if (mt_rand(0, 2) === 0) {
         $text = (mt_rand(0, 3) === 0 ? '' : $make(3) . $between[mt_rand(0, count($between) - 1)]) . $attacks[mt_rand(0, count($attacks) - 1)] . (mt_rand(0, 1) ? '' : $between[mt_rand(0, count($between) - 1)] . $make(2));
+        if (mt_rand(0, 4) === 0) {
+            $text = strtr($text, [' ' => ["\x85", "\f", "\v", "\u{85}", "\u{2003}", "\xA0"][mt_rand(0, 5)]]);
+        }
         for ($times = mt_rand(0, 4); $times > 0; $times--) {
             $text = $coded[mt_rand(0, count($coded) - 1)]($text);
         }

@@ -34,14 +34,20 @@ final class Rewritten
     private const FUNCTIONS = 'sleep|pg_sleep|benchmark|extractvalue|updatexml|load_file|load_extension|randomblob|pg_read_file|xp_cmdshell'
         . '|version|database|user|current_setting|char|chr|ascii|substr|substring';
 
+    /** @return list<string> what stands between the blanks, also of a text that is no UTF-8 */
+    public static function words(string $text): array
+    {
+        $words = preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        return $words === false ? preg_split('/[ \t\r\n\v\f]+/', $text, -1, PREG_SPLIT_NO_EMPTY) : $words;
+    }
+
     /** @return iterable<string> the text with its tags and its blanks changed, none empty */
     public static function spaced(string $text): iterable
     {
         if (str_contains($text, '<') && ($bare = trim((string) preg_replace('/<[^>]*+>/', ' ', $text))) !== '' && $bare !== $text && self::acts($bare)) {
             yield $bare;
         }
-        $words = preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
-        $words = $words === false ? preg_split('/[ \t\r\n\v\f]+/', $text, -1, PREG_SPLIT_NO_EMPTY) : $words;
+        $words = self::words($text);
         if (count($words) < 2 || !self::acts($line = implode(' ', $words))) {
             return;
         }
